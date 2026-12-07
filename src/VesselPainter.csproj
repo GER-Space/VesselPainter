@@ -56,10 +56,18 @@
       <HintPath>$(KSPManaged)\UnityEngine.CoreModule.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(KSPManaged)\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Log.cs" />
     <Compile Include="VesselPainterAddon.cs" />
+    <Compile Include="Paint\OverlayShader.cs" />
+    <Compile Include="Paint\PaintMask.cs" />
+    <Compile Include="Paint\PaintOverlay.cs" />
+    <Compile Include="Paint\PaintTool.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

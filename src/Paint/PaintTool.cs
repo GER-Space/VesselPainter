@@ -1,0 +1,130 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace VesselPainter.Paint
+{
+    // Editor paint tool, first version:
+    //   P            toggle paint mode
+    //   1 2 3 4      select paint layer (R, G, B, A)
+    //   [ and ]      smaller / larger brush
+    //   Left mouse   paint while paint mode is on (part selection is still active; see README)
+    public class PaintTool : MonoBehaviour
+    {
+        private static readonly Color[] Palette =
+        {
+            new Color(0.85f, 0.15f, 0.15f),
+            new Color(0.15f, 0.65f, 0.25f),
+            new Color(0.15f, 0.35f, 0.85f),
+            new Color(0.95f, 0.85f, 0.15f)
+        };
+
+        private const float MinRadius = 0.005f;
+        private const float MaxRadius = 0.2f;
+        private const float StrokeStrength = 0.35f;
+
+        private readonly Dictionary<MeshRenderer, PaintOverlay> overlays = new Dictionary<MeshRenderer, PaintOverlay>();
+
+        private bool paintMode;
+        private int layer;
+        private float radius = 0.03f;
+        private bool warnedNoMeshCollider;
+        private bool warnedNoMeshRenderer;
+
+        private void Update()
+        {
+            if (Input.GetKeyDown(KeyCode.P))
+            {
+                paintMode = !paintMode;
+                Log.UserInfo("paint mode " + (paintMode ? "on" : "off"));
+            }
+
+            if (Input.GetKeyDown(KeyCode.Alpha1)) layer = 0;
+            if (Input.GetKeyDown(KeyCode.Alpha2)) layer = 1;
+            if (Input.GetKeyDown(KeyCode.Alpha3)) layer = 2;
+            if (Input.GetKeyDown(KeyCode.Alpha4)) layer = 3;
+
+            if (Input.GetKeyDown(KeyCode.LeftBracket)) radius = Mathf.Max(MinRadius, radius * 0.8f);
+            if (Input.GetKeyDown(KeyCode.RightBracket)) radius = Mathf.Min(MaxRadius, radius * 1.25f);
+
+            if (!paintMode || !Input.GetMouseButton(0))
+            {
+                return;
+            }
+
+            PaintUnderMouse();
+        }
+
+        private void PaintUnderMouse()
+        {
+            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
+            {
+                return;
+            }
+
+            Ray ray = EditorCamera.Instance.cam.ScreenPointToRay(Input.mousePosition);
+            RaycastHit hit;
+            if (!Physics.Raycast(ray, out hit, 1000f))
+            {
+                return;
+            }
+
+            var meshCollider = hit.collider as MeshCollider;
+            if (meshCollider == null && !warnedNoMeshCollider)
+            {
+                warnedNoMeshCollider = true;
+                Log.UserWarning("hit collider on " + hit.collider.name + " is not a MeshCollider; textureCoord may be wrong");
+            }
+
+            var meshRenderer = hit.collider.GetComponent<MeshRenderer>();
+            if (meshRenderer == null)
+            {
+                if (!warnedNoMeshRenderer)
+                {
+                    warnedNoMeshRenderer = true;
+                    Log.UserWarning("collider " + hit.collider.name + " has no MeshRenderer to paint");
+                }
+                return;
+            }
+
+            PaintOverlay overlay = GetOrCreateOverlay(meshRenderer);
+            if (overlay == null)
+            {
+                return;
+            }
+
+            overlay.Mask.Paint(hit.textureCoord, layer, radius, StrokeStrength);
+            overlay.Mask.Commit();
+        }
+
+        private PaintOverlay GetOrCreateOverlay(MeshRenderer target)
+        {
+            PaintOverlay overlay;
+            if (overlays.TryGetValue(target, out overlay) && overlay != null)
+            {
+                return overlay;
+            }
+
+            Shader shader = OverlayShader.Get();
+            if (shader == null)
+            {
+                return null;
+            }
+
+            overlay = new PaintOverlay(target, shader, Palette);
+            overlays[target] = overlay;
+            return overlay;
+        }
+
+        private void OnDestroy()
+        {
+            foreach (PaintOverlay overlay in overlays.Values)
+            {
+                if (overlay != null)
+                {
+                    overlay.Destroy();
+                }
+            }
+            overlays.Clear();
+        }
+    }
+}

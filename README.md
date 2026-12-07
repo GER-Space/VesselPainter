@@ -10,6 +10,19 @@ Paint is drawn as a transparent overlay on a copy of each part's mesh, so the or
 - `GameData/VesselPainter/` – shipped mod files
 - `Shaders/` – shader source for the overlay (built into an AssetBundle in Unity)
 
+## Controls (editor)
+
+- `P` toggles paint mode
+- `1` to `4` select the layer (R, G, B, A)
+- `[` and `]` make the brush smaller or larger
+- Left mouse paints while paint mode is on
+
+Part selection is still active, so clicks can also select parts while painting. Input locking comes later.
+
+## Shader bundle
+
+`Shaders/PaintOverlay.shader` has to be built into `GameData/VesselPainter/Shaders/vesselpainter.bundle` in the Unity editor, using the same Unity version as KSP. The bundle name and the shader name `Hidden/VesselPainter/PaintOverlay` are what the code loads.
+
 ## Building
 
 Requires Visual Studio (or Build Tools) with .NET desktop build tools, and a KSP install with `KSP_x64_Data\Managed`.
