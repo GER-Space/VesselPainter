@@ -2,7 +2,7 @@
 
 A Kerbal Space Program mod for painting vessel parts in the VAB and SPH.
 
-Paint is drawn as a transparent overlay on a copy of each part's mesh, so the original part and its materials are never modified. Each painted part has a four-channel blend mask (R, G, B, A); each channel blends one flat colour over the part's existing texture.
+Paint is drawn as a transparent overlay on a copy of each part's mesh, so the original part and its materials are never modified. Paint is stored per vertex of that copy: four weights (R, G, B, A), each blending one flat colour over the part's existing texture. Painting works in world space, so strokes do not depend on the part's UV layout.
 
 ## Layout
 
@@ -18,7 +18,7 @@ Paint is drawn as a transparent overlay on a copy of each part's mesh, so the or
 - `[` and `]` make the brush smaller or larger
 - Left mouse paints while paint mode is on, except over the colour window and the layer bar
 
-The paint position comes from the part's visible mesh, not from its collider, because KSP colliders are separate simplified objects. This needs the mesh to be readable on the CPU. The log says so when a mesh is not.
+The paint position comes from the part's visible mesh, not from its collider, because KSP colliders are separate simplified objects. This needs the mesh to be readable on the CPU. The log says so when a mesh is not. Painting also needs the shader bundle rebuilt from the current `Shaders/PaintOverlay.shader`, since the shader now reads vertex colours.
 
 The colour window is in `src/UI/ColorPickerWindow.cs`. It follows the layout of the colour picker in Kerbal Konstructs, but it is its own code, so VesselPainter does not need Kerbal Konstructs.
 

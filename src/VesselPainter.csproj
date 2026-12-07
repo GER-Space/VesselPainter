@@ -77,10 +77,10 @@
     <Compile Include="Log.cs" />
     <Compile Include="VesselPainterAddon.cs" />
     <Compile Include="Paint\OverlayShader.cs" />
-    <Compile Include="Paint\PaintMask.cs" />
+
     <Compile Include="Paint\PaintOverlay.cs" />
     <Compile Include="Paint\PaintTool.cs" />
-    <Compile Include="Paint\UvPicker.cs" />
+    <Compile Include="Paint\MeshPicker.cs" />
     <Compile Include="UI\ColorPickerWindow.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

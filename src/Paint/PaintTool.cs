@@ -15,7 +15,6 @@ namespace VesselPainter.Paint
         // brush radius in metres on the part
         private const float MinRadius = 0.01f;
         private const float MaxRadius = 1f;
-        private const float MaxUvRadius = 0.5f;
         private const float StrokeStrength = 0.35f;
         private const float LayerBarButtonSize = 40f;
         private const float LayerBarSpacing = 44f;
@@ -37,7 +36,7 @@ namespace VesselPainter.Paint
         private int layer;
         private float radius = 0.05f;
         private bool warnedNotReadable;
-        private bool warnedNoPart;
+        private bool warnedNoMesh;
 
         private void Update()
         {
@@ -150,7 +149,7 @@ namespace VesselPainter.Paint
 
             Ray ray = EditorCamera.Instance.cam.ScreenPointToRay(Input.mousePosition);
 
-            // The ray only finds the part. The paint position comes from the part's visible meshes (see UvPicker).
+            // The ray only finds the part. The paint point comes from the part's visible meshes (see MeshPicker).
             RaycastHit hit;
             if (!Physics.Raycast(ray, out hit, 1000f))
             {
@@ -165,17 +164,17 @@ namespace VesselPainter.Paint
             }
 
             MeshRenderer bestRenderer = null;
-            Vector2 bestUv = Vector2.zero;
+            Vector3 bestPoint = Vector3.zero;
             float bestDistance = float.MaxValue;
 
             foreach (MeshRenderer candidate in part.FindModelMeshRenderersCached())
             {
                 if (candidate == null || candidate.gameObject.name == PaintOverlay.ObjectName)
                 {
-                    continue; // our own overlays share the mesh and must not take the paint
+                    continue; // our own overlays must not take the paint
                 }
 
-                if (!UvPicker.IsReadable(candidate))
+                if (!MeshPicker.IsReadable(candidate))
                 {
                     if (!warnedNotReadable)
                     {
@@ -185,21 +184,21 @@ namespace VesselPainter.Paint
                     continue;
                 }
 
-                Vector2 uv;
+                Vector3 point;
                 float distance;
-                if (UvPicker.TryPick(ray, candidate, out uv, out distance) && distance < bestDistance)
+                if (MeshPicker.TryPick(ray, candidate, out point, out distance) && distance < bestDistance)
                 {
                     bestDistance = distance;
-                    bestUv = uv;
+                    bestPoint = point;
                     bestRenderer = candidate;
                 }
             }
 
             if (bestRenderer == null)
             {
-                if (!warnedNoPart)
+                if (!warnedNoMesh)
                 {
-                    warnedNoPart = true;
+                    warnedNoMesh = true;
                     Log.UserWarning("no visible mesh under the cursor on part " + part.name);
                 }
                 return;
@@ -211,10 +210,7 @@ namespace VesselPainter.Paint
                 return;
             }
 
-            // the brush is a size in metres, so convert it to UV units for this part's mesh
-            float uvRadius = Mathf.Min(MaxUvRadius, radius / Mathf.Max(overlay.MetersPerUv, 1e-6f));
-            overlay.Mask.Paint(bestUv, layer, uvRadius, StrokeStrength);
-            overlay.Mask.Commit();
+            overlay.Paint(bestPoint, layer, radius, StrokeStrength);
         }
 
         private PaintOverlay GetOrCreateOverlay(MeshRenderer target)
