@@ -60,6 +60,10 @@
       <HintPath>$(KSPManaged)\UnityEngine.AssetBundleModule.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(KSPManaged)\UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="UnityEngine.PhysicsModule">
       <HintPath>$(KSPManaged)\UnityEngine.PhysicsModule.dll</HintPath>
       <Private>False</Private>
