@@ -1,18 +1,27 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace VesselPainter.Paint
 {
-    // A paint layer on one MeshRenderer of a part. The overlay has its own copy of the source mesh, with one colour
-    // per vertex that holds the four paint weights (R, G, B, A). The source mesh, renderer and material are not changed.
+    // A paint layer on one MeshRenderer of a part. The overlay has its own copy of the source mesh, split into smaller
+    // triangles so that the brush has enough vertices to work with, and one colour per vertex that holds the four paint
+    // weights (R, G, B, A). The source mesh, renderer and material are not changed.
     public class PaintOverlay
     {
         public const string ObjectName = "VesselPainterOverlay";
+
+        // Longest triangle edge in the overlay mesh, in metres on the part. Smaller gives finer strokes and more memory.
+        private const float TargetEdgeMetres = 0.02f;
+        // Upper limit for vertices in one overlay mesh. Very large parts stay coarser above this.
+        private const int MaxVertices = 200000;
+        private const int MaxSplitPasses = 8;
 
         public readonly MeshRenderer Source;
 
         private readonly GameObject overlayObject;
         private readonly Material material;
         private readonly Mesh mesh;
+        private readonly Vector3[] vertices;
         private readonly Color[] weights;
 
         public PaintOverlay(MeshRenderer source, Shader shader, Color[] palette)
@@ -20,9 +29,12 @@ namespace VesselPainter.Paint
             Source = source;
 
             Mesh sourceMesh = source.GetComponent<MeshFilter>().sharedMesh;
-            mesh = Object.Instantiate(sourceMesh);
+            float maxEdgeLocal = TargetEdgeMetres / MaxScale(source.transform);
+            mesh = BuildPaintMesh(sourceMesh, maxEdgeLocal, MaxVertices);
             mesh.name = "VesselPainterOverlayMesh";
-            weights = new Color[mesh.vertexCount];
+
+            vertices = mesh.vertices;
+            weights = new Color[vertices.Length];
             mesh.colors = weights;
 
             overlayObject = new GameObject(ObjectName);
@@ -63,20 +75,19 @@ namespace VesselPainter.Paint
                 return;
             }
 
-            Vector3[] vertices = MeshPicker.Vertices(Source.GetComponent<MeshFilter>().sharedMesh);
-            if (vertices.Length != weights.Length)
-            {
-                return;
-            }
-
+            // The overlay sits at the source's transform with identity local transform, so its vertices are in the
+            // same local space as the source. Compare in local space: one transform per stroke, not per vertex.
             Transform transform = Source.transform;
+            Vector3 localPoint = transform.InverseTransformPoint(worldPoint);
+            float localRadius = worldRadius / MaxScale(transform);
+            float radiusSquared = localRadius * localRadius;
+
             Color target = UnitColor(channel);
-            float radiusSquared = worldRadius * worldRadius;
             bool changed = false;
 
             for (int i = 0; i < vertices.Length; i++)
             {
-                float distanceSquared = (transform.TransformPoint(vertices[i]) - worldPoint).sqrMagnitude;
+                float distanceSquared = (vertices[i] - localPoint).sqrMagnitude;
                 if (distanceSquared >= radiusSquared)
                 {
                     continue;
@@ -107,6 +118,167 @@ namespace VesselPainter.Paint
             {
                 Object.Destroy(mesh);
             }
+        }
+
+        // Copies the source mesh and splits its triangles at edge midpoints until no edge is longer than maxEdge
+        // (local units) or the vertex limit is reached. Normals, UVs and tangents are interpolated at new vertices.
+        private static Mesh BuildPaintMesh(Mesh source, float maxEdge, int maxVertices)
+        {
+            Vector3[] sourceVertices = source.vertices;
+            int count = sourceVertices.Length;
+
+            Vector3[] sourceNormals = source.normals;
+            Vector2[] sourceUvs = source.uv;
+            Vector4[] sourceTangents = source.tangents;
+            bool hasNormals = sourceNormals.Length == count;
+            bool hasUvs = sourceUvs.Length == count;
+            bool hasTangents = sourceTangents.Length == count;
+
+            var positions = new List<Vector3>(sourceVertices);
+            var normals = new List<Vector3>(hasNormals ? sourceNormals : new Vector3[0]);
+            var uvs = new List<Vector2>(hasUvs ? sourceUvs : new Vector2[0]);
+            var tangents = new List<Vector4>(hasTangents ? sourceTangents : new Vector4[0]);
+
+            int subMeshCount = source.subMeshCount;
+            var triangles = new List<int>[subMeshCount];
+            for (int s = 0; s < subMeshCount; s++)
+            {
+                triangles[s] = new List<int>(source.GetTriangles(s));
+            }
+
+            for (int pass = 0; pass < MaxSplitPasses; pass++)
+            {
+                if (!HasLongEdge(positions, triangles, maxEdge))
+                {
+                    break;
+                }
+
+                // Each split adds one vertex per unique edge. Stop before the mesh grows past the limit.
+                int uniqueEdges = CountUniqueEdges(triangles);
+                if (positions.Count + uniqueEdges > maxVertices)
+                {
+                    break;
+                }
+
+                var midpoints = new Dictionary<long, int>();
+                var split = new List<int>[subMeshCount];
+                for (int s = 0; s < subMeshCount; s++)
+                {
+                    var list = new List<int>(triangles[s].Count * 4);
+                    List<int> tris = triangles[s];
+                    for (int t = 0; t < tris.Count; t += 3)
+                    {
+                        int a = tris[t];
+                        int b = tris[t + 1];
+                        int c = tris[t + 2];
+                        int ab = Midpoint(a, b, positions, normals, uvs, tangents, hasNormals, hasUvs, hasTangents, midpoints);
+                        int bc = Midpoint(b, c, positions, normals, uvs, tangents, hasNormals, hasUvs, hasTangents, midpoints);
+                        int ca = Midpoint(c, a, positions, normals, uvs, tangents, hasNormals, hasUvs, hasTangents, midpoints);
+
+                        list.Add(a); list.Add(ab); list.Add(ca);
+                        list.Add(ab); list.Add(b); list.Add(bc);
+                        list.Add(ca); list.Add(bc); list.Add(c);
+                        list.Add(ab); list.Add(bc); list.Add(ca);
+                    }
+                    split[s] = list;
+                }
+                triangles = split;
+            }
+
+            var result = new Mesh();
+            result.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            result.SetVertices(positions);
+            if (hasNormals) result.SetNormals(normals);
+            if (hasUvs) result.SetUVs(0, uvs);
+            if (hasTangents) result.SetTangents(tangents);
+
+            result.subMeshCount = subMeshCount;
+            for (int s = 0; s < subMeshCount; s++)
+            {
+                result.SetTriangles(triangles[s].ToArray(), s);
+            }
+
+            result.RecalculateBounds();
+            return result;
+        }
+
+        private static int Midpoint(int a, int b, List<Vector3> positions, List<Vector3> normals, List<Vector2> uvs,
+            List<Vector4> tangents, bool hasNormals, bool hasUvs, bool hasTangents, Dictionary<long, int> cache)
+        {
+            int low = Mathf.Min(a, b);
+            int high = Mathf.Max(a, b);
+            long key = ((long)low << 32) | (uint)high;
+
+            int index;
+            if (cache.TryGetValue(key, out index))
+            {
+                return index;
+            }
+
+            index = positions.Count;
+            positions.Add((positions[a] + positions[b]) * 0.5f);
+            if (hasNormals) normals.Add((normals[a] + normals[b]).normalized);
+            if (hasUvs) uvs.Add((uvs[a] + uvs[b]) * 0.5f);
+            if (hasTangents)
+            {
+                Vector4 ta = tangents[a];
+                Vector4 tb = tangents[b];
+                Vector3 xyz = new Vector3(ta.x + tb.x, ta.y + tb.y, ta.z + tb.z).normalized;
+                tangents.Add(new Vector4(xyz.x, xyz.y, xyz.z, ta.w));
+            }
+
+            cache[key] = index;
+            return index;
+        }
+
+        private static bool HasLongEdge(List<Vector3> positions, List<int>[] triangles, float maxEdge)
+        {
+            float maxEdgeSquared = maxEdge * maxEdge;
+            foreach (List<int> tris in triangles)
+            {
+                for (int t = 0; t < tris.Count; t += 3)
+                {
+                    Vector3 a = positions[tris[t]];
+                    Vector3 b = positions[tris[t + 1]];
+                    Vector3 c = positions[tris[t + 2]];
+                    if ((a - b).sqrMagnitude > maxEdgeSquared
+                        || (b - c).sqrMagnitude > maxEdgeSquared
+                        || (c - a).sqrMagnitude > maxEdgeSquared)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static int CountUniqueEdges(List<int>[] triangles)
+        {
+            var edges = new HashSet<long>();
+            foreach (List<int> tris in triangles)
+            {
+                for (int t = 0; t < tris.Count; t += 3)
+                {
+                    AddEdge(edges, tris[t], tris[t + 1]);
+                    AddEdge(edges, tris[t + 1], tris[t + 2]);
+                    AddEdge(edges, tris[t + 2], tris[t]);
+                }
+            }
+            return edges.Count;
+        }
+
+        private static void AddEdge(HashSet<long> edges, int a, int b)
+        {
+            int low = Mathf.Min(a, b);
+            int high = Mathf.Max(a, b);
+            edges.Add(((long)low << 32) | (uint)high);
+        }
+
+        private static float MaxScale(Transform transform)
+        {
+            Vector3 scale = transform.lossyScale;
+            float max = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+            return max > 0f ? max : 1f;
         }
 
         private static Color UnitColor(int channel)
