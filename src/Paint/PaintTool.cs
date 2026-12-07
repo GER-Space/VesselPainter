@@ -153,6 +153,14 @@ namespace VesselPainter.Paint
                 return;
             }
 
+            // Only vessel parts can be painted. The ray also hits the hangar, the floor and other scenery,
+            // so anything that is not a part is ignored.
+            Part part = FlightGlobals.GetPartUpwardsCached(hit.collider.gameObject);
+            if (part == null)
+            {
+                return;
+            }
+
             var meshCollider = hit.collider as MeshCollider;
             if (meshCollider == null && !warnedNoMeshCollider)
             {
