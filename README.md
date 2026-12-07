@@ -18,6 +18,8 @@ Paint is drawn as a transparent overlay on a copy of each part's mesh, so the or
 - `[` and `]` make the brush smaller or larger
 - Left mouse paints while paint mode is on, except over the colour window and the layer bar
 
+The paint position comes from the part's visible mesh, not from its collider, because KSP colliders are separate simplified objects. This needs the mesh to be readable on the CPU. The log says so when a mesh is not.
+
 The colour window is in `src/UI/ColorPickerWindow.cs`. It follows the layout of the colour picker in Kerbal Konstructs, but it is its own code, so VesselPainter does not need Kerbal Konstructs.
 
 Part selection is still active, so clicks can also select parts while painting. Input locking comes later.
