@@ -12,8 +12,10 @@ namespace VesselPainter.Paint
     //   Left mouse   paint while paint mode is on, outside the colour window and the layer bar
     public class PaintTool : MonoBehaviour
     {
-        private const float MinRadius = 0.005f;
-        private const float MaxRadius = 0.2f;
+        // brush radius in metres on the part
+        private const float MinRadius = 0.01f;
+        private const float MaxRadius = 1f;
+        private const float MaxUvRadius = 0.5f;
         private const float StrokeStrength = 0.35f;
         private const float LayerBarButtonSize = 40f;
         private const float LayerBarSpacing = 44f;
@@ -33,7 +35,7 @@ namespace VesselPainter.Paint
 
         private bool paintMode;
         private int layer;
-        private float radius = 0.03f;
+        private float radius = 0.05f;
         private bool warnedNotReadable;
         private bool warnedNoPart;
 
@@ -209,7 +211,9 @@ namespace VesselPainter.Paint
                 return;
             }
 
-            overlay.Mask.Paint(bestUv, layer, radius, StrokeStrength);
+            // the brush is a size in metres, so convert it to UV units for this part's mesh
+            float uvRadius = Mathf.Min(MaxUvRadius, radius / Mathf.Max(overlay.MetersPerUv, 1e-6f));
+            overlay.Mask.Paint(bestUv, layer, uvRadius, StrokeStrength);
             overlay.Mask.Commit();
         }
 

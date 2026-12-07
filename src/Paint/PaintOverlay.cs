@@ -11,6 +11,9 @@ namespace VesselPainter.Paint
         public readonly MeshRenderer Source;
         public readonly PaintMask Mask;
 
+        // metres of surface per UV unit on the source mesh, used to turn a brush size in metres into UV units
+        public readonly float MetersPerUv;
+
         private readonly GameObject overlayObject;
         private readonly Material material;
 
@@ -18,6 +21,7 @@ namespace VesselPainter.Paint
         {
             Source = source;
             Mask = new PaintMask();
+            MetersPerUv = UvPicker.MetersPerUv(source);
 
             overlayObject = new GameObject(ObjectName);
             overlayObject.layer = source.gameObject.layer;

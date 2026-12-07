@@ -78,6 +78,50 @@ namespace VesselPainter.Paint
             return hit;
         }
 
+        // Metres of world surface per unit of UV on this renderer: sqrt(world area / UV area), summed over all
+        // triangles. A brush radius in metres divided by this gives the radius in UV units, so strokes look the same
+        // width on parts whose textures are laid out at different scales.
+        public static float MetersPerUv(MeshRenderer renderer)
+        {
+            var filter = renderer.GetComponent<MeshFilter>();
+            if (filter == null || filter.sharedMesh == null || !filter.sharedMesh.isReadable)
+            {
+                return 1f;
+            }
+
+            MeshData data = GetData(filter.sharedMesh);
+            if (data.Uvs == null || data.Uvs.Length != data.Vertices.Length)
+            {
+                return 1f;
+            }
+
+            Transform transform = renderer.transform;
+            double worldArea = 0.0;
+            double uvArea = 0.0;
+            for (int i = 0; i < data.Triangles.Length; i += 3)
+            {
+                int a = data.Triangles[i];
+                int b = data.Triangles[i + 1];
+                int c = data.Triangles[i + 2];
+
+                Vector3 wa = transform.TransformPoint(data.Vertices[a]);
+                Vector3 wb = transform.TransformPoint(data.Vertices[b]);
+                Vector3 wc = transform.TransformPoint(data.Vertices[c]);
+                worldArea += 0.5 * Vector3.Cross(wb - wa, wc - wa).magnitude;
+
+                Vector2 ua = data.Uvs[a];
+                Vector2 ub = data.Uvs[b];
+                Vector2 uc = data.Uvs[c];
+                uvArea += 0.5 * Mathf.Abs((ub.x - ua.x) * (uc.y - ua.y) - (ub.y - ua.y) * (uc.x - ua.x));
+            }
+
+            if (worldArea <= 0.0 || uvArea <= 0.0)
+            {
+                return 1f;
+            }
+            return Mathf.Sqrt((float)(worldArea / uvArea));
+        }
+
         private static MeshData GetData(Mesh mesh)
         {
             MeshData data;
