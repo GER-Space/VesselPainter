@@ -6,6 +6,8 @@ namespace VesselPainter.Paint
     // that shares the source mesh, so the original renderer, mesh and material are never touched.
     public class PaintOverlay
     {
+        public const string ObjectName = "VesselPainterOverlay";
+
         public readonly MeshRenderer Source;
         public readonly PaintMask Mask;
 
@@ -17,7 +19,7 @@ namespace VesselPainter.Paint
             Source = source;
             Mask = new PaintMask();
 
-            overlayObject = new GameObject("VesselPainterOverlay");
+            overlayObject = new GameObject(ObjectName);
             overlayObject.layer = source.gameObject.layer;
             overlayObject.transform.SetParent(source.transform, false);
 

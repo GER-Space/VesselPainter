@@ -80,6 +80,7 @@
     <Compile Include="Paint\PaintMask.cs" />
     <Compile Include="Paint\PaintOverlay.cs" />
     <Compile Include="Paint\PaintTool.cs" />
+    <Compile Include="Paint\UvPicker.cs" />
     <Compile Include="UI\ColorPickerWindow.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

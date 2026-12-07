@@ -34,8 +34,8 @@ namespace VesselPainter.Paint
         private bool paintMode;
         private int layer;
         private float radius = 0.03f;
-        private bool warnedNoMeshCollider;
-        private bool warnedNoMeshRenderer;
+        private bool warnedNotReadable;
+        private bool warnedNoPart;
 
         private void Update()
         {
@@ -147,45 +147,69 @@ namespace VesselPainter.Paint
             }
 
             Ray ray = EditorCamera.Instance.cam.ScreenPointToRay(Input.mousePosition);
+
+            // The ray only finds the part. The paint position comes from the part's visible meshes (see UvPicker).
             RaycastHit hit;
             if (!Physics.Raycast(ray, out hit, 1000f))
             {
                 return;
             }
 
-            // Only vessel parts can be painted. The ray also hits the hangar, the floor and other scenery,
-            // so anything that is not a part is ignored.
+            // Only vessel parts can be painted. The ray also hits the hangar, the floor and other scenery.
             Part part = FlightGlobals.GetPartUpwardsCached(hit.collider.gameObject);
             if (part == null)
             {
                 return;
             }
 
-            var meshCollider = hit.collider as MeshCollider;
-            if (meshCollider == null && !warnedNoMeshCollider)
+            MeshRenderer bestRenderer = null;
+            Vector2 bestUv = Vector2.zero;
+            float bestDistance = float.MaxValue;
+
+            foreach (MeshRenderer candidate in part.FindModelMeshRenderersCached())
             {
-                warnedNoMeshCollider = true;
-                Log.UserWarning("hit collider on " + hit.collider.name + " is not a MeshCollider; textureCoord may be wrong");
+                if (candidate == null || candidate.gameObject.name == PaintOverlay.ObjectName)
+                {
+                    continue; // our own overlays share the mesh and must not take the paint
+                }
+
+                if (!UvPicker.IsReadable(candidate))
+                {
+                    if (!warnedNotReadable)
+                    {
+                        warnedNotReadable = true;
+                        Log.UserWarning("mesh " + candidate.name + " of part " + part.name + " is not readable; enable Read/Write to paint it");
+                    }
+                    continue;
+                }
+
+                Vector2 uv;
+                float distance;
+                if (UvPicker.TryPick(ray, candidate, out uv, out distance) && distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    bestUv = uv;
+                    bestRenderer = candidate;
+                }
             }
 
-            var meshRenderer = hit.collider.GetComponent<MeshRenderer>();
-            if (meshRenderer == null)
+            if (bestRenderer == null)
             {
-                if (!warnedNoMeshRenderer)
+                if (!warnedNoPart)
                 {
-                    warnedNoMeshRenderer = true;
-                    Log.UserWarning("collider " + hit.collider.name + " has no MeshRenderer to paint");
+                    warnedNoPart = true;
+                    Log.UserWarning("no visible mesh under the cursor on part " + part.name);
                 }
                 return;
             }
 
-            PaintOverlay overlay = GetOrCreateOverlay(meshRenderer);
+            PaintOverlay overlay = GetOrCreateOverlay(bestRenderer);
             if (overlay == null)
             {
                 return;
             }
 
-            overlay.Mask.Paint(hit.textureCoord, layer, radius, StrokeStrength);
+            overlay.Mask.Paint(bestUv, layer, radius, StrokeStrength);
             overlay.Mask.Commit();
         }
 
