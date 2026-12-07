@@ -1,16 +1,24 @@
 using System.Collections.Generic;
 using UnityEngine;
+using VesselPainter.UI;
 
 namespace VesselPainter.Paint
 {
-    // Editor paint tool, first version:
+    // Editor paint tool:
     //   P            toggle paint mode
     //   1 2 3 4      select paint layer (R, G, B, A)
+    //   C            change the colour of the selected layer
     //   [ and ]      smaller / larger brush
-    //   Left mouse   paint while paint mode is on (part selection is still active; see README)
+    //   Left mouse   paint while paint mode is on, outside the colour window and the layer bar
     public class PaintTool : MonoBehaviour
     {
-        private static readonly Color[] Palette =
+        private const float MinRadius = 0.005f;
+        private const float MaxRadius = 0.2f;
+        private const float StrokeStrength = 0.35f;
+        private const float LayerBarButtonSize = 40f;
+        private const float LayerBarSpacing = 44f;
+
+        private readonly Color[] palette =
         {
             new Color(0.85f, 0.15f, 0.15f),
             new Color(0.15f, 0.65f, 0.25f),
@@ -18,11 +26,8 @@ namespace VesselPainter.Paint
             new Color(0.95f, 0.85f, 0.15f)
         };
 
-        private const float MinRadius = 0.005f;
-        private const float MaxRadius = 0.2f;
-        private const float StrokeStrength = 0.35f;
-
         private readonly Dictionary<MeshRenderer, PaintOverlay> overlays = new Dictionary<MeshRenderer, PaintOverlay>();
+        private readonly ColorPickerWindow picker = new ColorPickerWindow();
 
         private bool paintMode;
         private int layer;
@@ -43,15 +48,89 @@ namespace VesselPainter.Paint
             if (Input.GetKeyDown(KeyCode.Alpha3)) layer = 2;
             if (Input.GetKeyDown(KeyCode.Alpha4)) layer = 3;
 
+            if (Input.GetKeyDown(KeyCode.C))
+            {
+                OpenPickerForLayer(layer);
+            }
+
             if (Input.GetKeyDown(KeyCode.LeftBracket)) radius = Mathf.Max(MinRadius, radius * 0.8f);
             if (Input.GetKeyDown(KeyCode.RightBracket)) radius = Mathf.Min(MaxRadius, radius * 1.25f);
 
-            if (!paintMode || !Input.GetMouseButton(0))
+            if (!paintMode || !Input.GetMouseButton(0) || IsOverUi())
             {
                 return;
             }
 
             PaintUnderMouse();
+        }
+
+        private void OnGUI()
+        {
+            picker.OnGUI();
+
+            if (paintMode)
+            {
+                DrawLayerBar();
+            }
+        }
+
+        private void OpenPickerForLayer(int index)
+        {
+            picker.Open(palette[index], delegate (Color color)
+            {
+                palette[index] = color;
+                ApplyPalette();
+            });
+        }
+
+        private void ApplyPalette()
+        {
+            foreach (PaintOverlay overlay in overlays.Values)
+            {
+                if (overlay != null)
+                {
+                    overlay.SetPalette(palette);
+                }
+            }
+        }
+
+        private void DrawLayerBar()
+        {
+            for (int i = 0; i < palette.Length; i++)
+            {
+                Rect button = LayerButtonRect(i);
+                Color previous = GUI.color;
+                GUI.color = new Color(palette[i].r, palette[i].g, palette[i].b, 1f);
+                string label = (i == layer ? "[" : "") + (i + 1) + (i == layer ? "]" : "");
+                if (GUI.Button(button, label))
+                {
+                    layer = i;
+                }
+                GUI.color = previous;
+            }
+        }
+
+        private static Rect LayerButtonRect(int index)
+        {
+            return new Rect(10f + index * LayerBarSpacing, Screen.height - LayerBarButtonSize - 10f, LayerBarButtonSize, LayerBarButtonSize);
+        }
+
+        // True when the mouse is over the colour window or the layer bar, so clicks there do not paint.
+        private bool IsOverUi()
+        {
+            Vector2 mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            if (picker.Contains(mouse))
+            {
+                return true;
+            }
+            for (int i = 0; i < palette.Length; i++)
+            {
+                if (LayerButtonRect(i).Contains(mouse))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void PaintUnderMouse()
@@ -110,7 +189,7 @@ namespace VesselPainter.Paint
                 return null;
             }
 
-            overlay = new PaintOverlay(target, shader, Palette);
+            overlay = new PaintOverlay(target, shader, palette);
             overlays[target] = overlay;
             return overlay;
         }

@@ -72,6 +72,7 @@
     <Compile Include="Paint\PaintMask.cs" />
     <Compile Include="Paint\PaintOverlay.cs" />
     <Compile Include="Paint\PaintTool.cs" />
+    <Compile Include="UI\ColorPickerWindow.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

@@ -14,8 +14,11 @@ Paint is drawn as a transparent overlay on a copy of each part's mesh, so the or
 
 - `P` toggles paint mode
 - `1` to `4` select the layer (R, G, B, A)
+- `C` opens the colour window for the selected layer
 - `[` and `]` make the brush smaller or larger
-- Left mouse paints while paint mode is on
+- Left mouse paints while paint mode is on, except over the colour window and the layer bar
+
+The colour window is in `src/UI/ColorPickerWindow.cs`. It follows the layout of the colour picker in Kerbal Konstructs, but it is its own code, so VesselPainter does not need Kerbal Konstructs.
 
 Part selection is still active, so clicks can also select parts while painting. Input locking comes later.
 
