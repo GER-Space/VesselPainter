@@ -17,6 +17,8 @@ namespace VesselPainter.Paint
         private const float StrokeStrength = 0.35f;
         private const float LayerBarButtonSize = 40f;
         private const float LayerBarSpacing = 44f;
+        private const float LayerBarTop = 170f;
+        private const float LayerBarRightMargin = 20f;
 
         private readonly Color[] palette =
         {
@@ -94,8 +96,12 @@ namespace VesselPainter.Paint
             }
         }
 
+        // Layer bar on the right, under the top toolbar, so it is clear of KSP's funds and stage panels.
         private void DrawLayerBar()
         {
+            Rect frame = new Rect(LayerButtonRect(0).x - 8f, LayerBarTop - 34f, LayerBarButtonSize + 16f, LayerBarSpacing * palette.Length + 30f);
+            GUI.Box(frame, "Paint (P)");
+
             for (int i = 0; i < palette.Length; i++)
             {
                 Rect button = LayerButtonRect(i);
@@ -112,7 +118,7 @@ namespace VesselPainter.Paint
 
         private static Rect LayerButtonRect(int index)
         {
-            return new Rect(10f + index * LayerBarSpacing, Screen.height - LayerBarButtonSize - 10f, LayerBarButtonSize, LayerBarButtonSize);
+            return new Rect(Screen.width - LayerBarButtonSize - LayerBarRightMargin, LayerBarTop + index * LayerBarSpacing, LayerBarButtonSize, LayerBarButtonSize);
         }
 
         // True when the mouse is over the colour window or the layer bar, so clicks there do not paint.
