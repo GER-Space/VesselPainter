@@ -24,7 +24,13 @@ Part selection is still active, so clicks can also select parts while painting. 
 
 ## Shader bundle
 
-`Shaders/PaintOverlay.shader` has to be built into `GameData/VesselPainter/Shaders/vesselpainter.bundle` in the Unity editor, using the same Unity version as KSP. The bundle name and the shader name `Hidden/VesselPainter/PaintOverlay` are what the code loads.
+`Shaders/PaintOverlay.shader` has to be built into `GameData/VesselPainter/Shaders/vesselpainter.bundle` in the Unity editor, using the same Unity version as KSP (2019.4 for KSP 1.12).
+
+1. Copy `Shaders/PaintOverlay.shader` and `Unity/Editor/VesselPainterBundleBuilder.cs` into the Assets folder of a Unity 2019.4 project.
+2. Select the shader in the Project window.
+3. Choose `Assets > VesselPainter > Build Shader Bundle`. The first time, pick the KSP folder.
+
+The bundle must contain the shader `Hidden/VesselPainter/PaintOverlay`, which the code loads.
 
 ## Building
 

@@ -2,8 +2,8 @@ using UnityEngine;
 
 namespace VesselPainter.Paint
 {
-    // Loads the overlay shader from the AssetBundle shipped in GameData. The bundle is built
-    // in the Unity editor from Shaders/PaintOverlay.shader with the same Unity version as KSP.
+    // Loads the overlay shader from the AssetBundle shipped in GameData. The bundle is built in the Unity
+    // editor by Unity/Editor/VesselPainterBundleBuilder.cs from Shaders/PaintOverlay.shader.
     public static class OverlayShader
     {
         public const string ShaderName = "Hidden/VesselPainter/PaintOverlay";
@@ -28,12 +28,24 @@ namespace VesselPainter.Paint
                 return null;
             }
 
-            cached = bundle.LoadAsset<Shader>(ShaderName);
+            // Assets are looked up by file name, not by the shader's name inside the file, so take the shader
+            // from the bundle by type and check its name.
+            Shader[] shaders = bundle.LoadAllAssets<Shader>();
             bundle.Unload(false);
+
+            foreach (Shader shader in shaders)
+            {
+                if (shader.name == ShaderName)
+                {
+                    cached = shader;
+                    break;
+                }
+            }
+
             if (cached == null)
             {
                 failed = true;
-                Log.UserWarning("shader " + ShaderName + " is not in the bundle");
+                Log.UserWarning("shader " + ShaderName + " is not in the bundle (found " + shaders.Length + " shader(s))");
             }
             return cached;
         }
