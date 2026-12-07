@@ -1,0 +1,9 @@
+src/obj/
+src/bin/
+.vs/
+*.user
+*.zip
+*.pdb
+GameData/VesselPainter/PluginData/
+GameData/VesselPainter/Plugins/*.dll
+__pycache__/
