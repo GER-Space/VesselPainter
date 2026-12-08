@@ -41,7 +41,10 @@ namespace VesselPainter.Paint
             }
 
             instance = new FlightPaintHandler();
+            // A launch saves the craft first (Auto-Saved Ship.craft), so the save event also records the part keys.
+            // A craft that is only loaded and launched does not fire the ship-modified event.
             GameEvents.onEditorShipModified.Add(instance.OnEditorShipModified);
+            GameEvents.onAboutToSaveShip.Add(instance.OnEditorShipModified);
             // A launch creates its vessel without loading it (Vessel.Initialize), so both events are needed.
             GameEvents.onVesselCreate.Add(instance.OnVesselCreated);
             GameEvents.onVesselLoaded.Add(instance.OnVesselLoaded);
