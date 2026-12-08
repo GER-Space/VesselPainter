@@ -183,10 +183,19 @@ namespace VesselPainter.Paint
 
         public void LoadMask(byte[] png)
         {
-            mask.LoadImage(png);
+            bool loaded = mask.LoadImage(png);
             mask.wrapMode = TextureWrapMode.Clamp;
             mask.filterMode = FilterMode.Bilinear;
             texels = mask.GetPixels32();
+            int painted = 0;
+            foreach (Color32 c in texels)
+            {
+                if (c.a != 0 || c.r != 0 || c.g != 0 || c.b != 0)
+                {
+                    painted++;
+                }
+            }
+            Log.UserInfo("mask load: " + loaded + ", " + mask.width + "x" + mask.height + ", " + painted + " texels with paint, png " + png.Length + " bytes");
             Dirty = false;
         }
 

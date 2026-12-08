@@ -571,6 +571,7 @@ namespace VesselPainter.Paint
             if (any)
             {
                 PaintCache.SavePalette(palette);
+                Log.UserInfo("save: masks written for craft " + (EditorLogic.fetch != null && EditorLogic.fetch.ship != null ? EditorLogic.fetch.ship.persistentId : 0u));
 
                 uint craftId;
                 if (TryCurrentCraft(out craftId))
@@ -596,6 +597,7 @@ namespace VesselPainter.Paint
 
             PaintCache.Touch(craftId);
             HashSet<uint> ids = PaintCache.CachedPartIds(craftId);
+            Log.UserInfo("restore: craft " + craftId + ", " + ids.Count + " cached parts, " + EditorLogic.fetch.ship.Parts.Count + " parts in the craft");
             if (ids.Count == 0)
             {
                 return;
@@ -615,7 +617,9 @@ namespace VesselPainter.Paint
                         continue;
                     }
 
-                    if (PaintCache.HasMask(craftId, part.persistentId, RendererPath(renderer, part)))
+                    bool cached = PaintCache.HasMask(craftId, part.persistentId, RendererPath(renderer, part));
+                    Log.UserInfo("restore: part " + part.persistentId + " renderer " + RendererPath(renderer, part) + " cached " + cached);
+                    if (cached)
                     {
                         GetOrCreateOverlay(renderer);
                     }
