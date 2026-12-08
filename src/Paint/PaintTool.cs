@@ -576,13 +576,13 @@ namespace VesselPainter.Paint
 
         // A part's key in the paint cache: its position in the craft and its part name. Stable across loads of the craft,
         // unlike its persistentId, which changes while the editor is open.
-        private static string PartKey(int index, Part part)
+        internal static string PartKey(int index, Part part)
         {
             return index + "@" + part.partName;
         }
 
         // The path of a renderer inside its part, used as its key in the paint cache.
-        private static string RendererPath(MeshRenderer renderer, Part part)
+        internal static string RendererPath(MeshRenderer renderer, Part part)
         {
             var names = new List<string>();
             Transform t = renderer.transform;

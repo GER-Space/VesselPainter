@@ -30,6 +30,13 @@ namespace VesselPainter.Paint
             return Path.Combine(CraftFolder(craftId), Sanitize(partKey + "@" + rendererPath) + ".png");
         }
 
+        // Paint of a vessel in flight: copied when the craft launches, kept by the flight part's persistentId,
+        // so it is found again when a saved game is loaded. Lives in Cache/Flight/<part persistentId>/.
+        public static string FlightMaskPath(uint partId, string rendererPath)
+        {
+            return Path.Combine(Folder, "Flight", partId.ToString(CultureInfo.InvariantCulture), Sanitize(rendererPath) + ".png");
+        }
+
         public static bool HasMask(uint craftId, string partKey, string rendererPath)
         {
             return File.Exists(MaskPath(craftId, partKey, rendererPath));
@@ -83,7 +90,11 @@ namespace VesselPainter.Paint
             var crafts = new List<DirectoryInfo>();
             foreach (string dir in Directory.GetDirectories(Folder))
             {
-                crafts.Add(new DirectoryInfo(dir));
+                uint numericName;
+                if (uint.TryParse(Path.GetFileName(dir), NumberStyles.Integer, CultureInfo.InvariantCulture, out numericName))
+                {
+                    crafts.Add(new DirectoryInfo(dir));
+                }
             }
 
             int excess = crafts.Count - maxCrafts;
