@@ -85,6 +85,23 @@ namespace VesselPainter.Paint
                 return data;
             }
 
+            // Meshes made at run time (fairings, procedural parts) are destroyed again; drop their data.
+            if (cache.Count > 0 && cache.Count % 64 == 0)
+            {
+                var gone = new List<Mesh>();
+                foreach (Mesh key in cache.Keys)
+                {
+                    if (key == null)
+                    {
+                        gone.Add(key);
+                    }
+                }
+                foreach (Mesh key in gone)
+                {
+                    cache.Remove(key);
+                }
+            }
+
             data = new MeshData
             {
                 Vertices = mesh.vertices,

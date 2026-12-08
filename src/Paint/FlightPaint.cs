@@ -49,6 +49,7 @@ namespace VesselPainter.Paint
             // A launch creates its vessel without loading it (Vessel.Initialize), so both events are needed.
             GameEvents.onVesselCreate.Add(instance.OnVesselCreated);
             GameEvents.onVesselLoaded.Add(instance.OnVesselLoaded);
+            GameEvents.onVariantApplied.Add(instance.OnVariantApplied);
         }
 
         private void OnSceneLoadRequested(GameScenes scene)
@@ -108,6 +109,23 @@ namespace VesselPainter.Paint
             ConfigNode craft = ConfigNode.Load(path);
             string value = craft != null ? craft.GetValue("persistentId") : null;
             return value != null && uint.TryParse(value, out craftId) && craftId != 0;
+        }
+
+        // A part variant can change the part's materials; the overlays take the new normal map and specular.
+        private void OnVariantApplied(Part part, PartVariant variant)
+        {
+            if (!HighLogic.LoadedSceneIsFlight || part == null)
+            {
+                return;
+            }
+
+            foreach (KeyValuePair<MeshRenderer, PaintOverlay> pair in flightOverlays)
+            {
+                if (pair.Key != null && pair.Value != null && FlightGlobals.GetPartUpwardsCached(pair.Key.gameObject) == part)
+                {
+                    pair.Value.RefreshSurface();
+                }
+            }
         }
 
         private void OnVesselCreated(Vessel vessel)

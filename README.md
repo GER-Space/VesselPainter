@@ -17,7 +17,7 @@ The spray can button in the toolbar opens the Vessel Painter window and turns pa
 The window has:
 
 - **Tool** (icon buttons): Brush (drag to paint), Line (click the start, then the end), Eraser (drag to remove paint) and Clear part (click a part to remove all its paint). Select area, Area fill and Mirror mode are shown but not working yet. The icons are in `GameData/VesselPainter/Icons`.
-- **Layers**: the four paint layers with their colours. Click a colour field to select the layer and change its colour in the colour window. Hidden while the eraser is selected.
+- **Layers**: the four paint layers with their colours, drawn over a checkerboard so a colour's alpha (see-through paint) shows. Click a colour field to select the layer and change its colour in the colour window. Hidden while the eraser is selected.
 - **Brush**: size (1 cm to 2 m), strength and hardness. Hardness is the part of the brush painted at full strength (80 % by default); the rest fades out to the edge. The eraser has its own strength, 100 % by default. At 100 % strength one pass gives solid colour.
 - **Undo** (the last 10 strokes, lines and clears) and **Clear craft** (click twice to confirm).
 
@@ -42,7 +42,7 @@ Paint saved with an earlier version of the mod is not found and has to be painte
 
 The paint position comes from the part's visible mesh, not from its collider, because KSP colliders are separate simplified objects. This needs the mesh to be readable on the CPU. The log says so when a mesh is not. Painting also needs the shader bundle rebuilt from the current `Shaders/PaintMask.shader`, which reads the paint mask from UV1.
 
-The paint takes the surface detail of the part's own material: its normal map (`_BumpMap`) and, for KSP's specular shaders, its specular colour, shininess and gloss (the alpha of `_MainTex`). Paint therefore shows the part's panel lines and shine. Parts whose material has neither are shaded flat, without specular. Each submesh of a mesh gets its own overlay material, matching the part's material for it.
+The paint takes the surface detail of the part's own material: its normal map (`_BumpMap`) and, for KSP's specular shaders, its specular colour, shininess and gloss (the alpha of `_MainTex`, or the brightness of `_SpecMap` for `KSP/Bumped Specular (Mapped)`). When a part variant changes the part's materials, the paint takes the new ones. Paint therefore shows the part's panel lines and shine. Parts whose material has neither are shaded flat, without specular. Each submesh of a mesh gets its own overlay material, matching the part's material for it.
 
 The colour window is in `src/UI/ColorPickerWindow.cs`. It follows the layout of the colour picker in Kerbal Konstructs, but it is its own code, so VesselPainter does not need Kerbal Konstructs.
 

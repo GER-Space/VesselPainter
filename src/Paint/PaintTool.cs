@@ -163,6 +163,7 @@ namespace VesselPainter.Paint
             GameEvents.onEditorPartEvent.Add(OnEditorPartEvent);
             GameEvents.onEditorRestart.Add(OnEditorRestart);
             GameEvents.onAboutToSaveShip.Add(OnAboutToSaveShip);
+            GameEvents.onEditorVariantApplied.Add(OnVariantApplied);
             GameEvents.onGUIApplicationLauncherReady.Add(AddToolbarButton);
             GameEvents.onGUIApplicationLauncherDestroyed.Add(OnToolbarDestroyed);
             if (ApplicationLauncher.Ready)
@@ -324,6 +325,18 @@ namespace VesselPainter.Paint
             splitFromId = oldId;
             splitToId = newId;
             Log.UserInfo("craft " + recorded + " saved as " + name + ": new craft id " + newId + ", " + copied + " paint files copied");
+        }
+
+        // A part variant can change the part's materials; the overlays take the new normal map and specular.
+        private void OnVariantApplied(Part part, PartVariant variant)
+        {
+            foreach (KeyValuePair<MeshRenderer, PaintOverlay> pair in overlays)
+            {
+                if (pair.Key != null && pair.Value != null && FlightGlobals.GetPartUpwardsCached(pair.Key.gameObject) == part)
+                {
+                    pair.Value.RefreshSurface();
+                }
+            }
         }
 
         private void OnEditorShipModified(ShipConstruct ship)
@@ -1164,6 +1177,7 @@ namespace VesselPainter.Paint
             GameEvents.onEditorPartEvent.Remove(OnEditorPartEvent);
             GameEvents.onEditorRestart.Remove(OnEditorRestart);
             GameEvents.onAboutToSaveShip.Remove(OnAboutToSaveShip);
+            GameEvents.onEditorVariantApplied.Remove(OnVariantApplied);
             GameEvents.onGUIApplicationLauncherReady.Remove(AddToolbarButton);
             GameEvents.onGUIApplicationLauncherDestroyed.Remove(OnToolbarDestroyed);
             if (toolbarButton != null && ApplicationLauncher.Instance != null)

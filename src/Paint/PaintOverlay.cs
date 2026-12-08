@@ -153,13 +153,53 @@ namespace VesselPainter.Paint
             SetPalette(palette);
         }
 
+        // Takes the surface detail of the part's materials again, after a part variant changed them.
+        public void RefreshSurface()
+        {
+            if (Source == null)
+            {
+                return;
+            }
+
+            Material[] sourceMaterials = Source.sharedMaterials;
+            for (int i = 0; i < materials.Length; i++)
+            {
+                CopySurface(sourceMaterials != null && i < sourceMaterials.Length ? sourceMaterials[i] : null, materials[i]);
+            }
+        }
+
+        // A normal map that leaves the surface flat. KSP's normal maps are read from green and alpha (DXT5nm) on desktop,
+        // others from red and green; this one is flat both ways.
+        private static Texture2D flatNormal;
+
+        private static Texture2D FlatNormal()
+        {
+            if (flatNormal == null)
+            {
+                flatNormal = new Texture2D(1, 1, TextureFormat.RGBA32, false, true) { name = "VesselPainterFlatNormal" };
+                flatNormal.SetPixel(0, 0, new Color(0.5f, 0.5f, 1f, 0.5f));
+                flatNormal.Apply(false);
+            }
+            return flatNormal;
+        }
+
         // Takes the surface detail of the part's own material, so the paint follows its bumps and shine:
         //   normal map: _BumpMap, with its tiling and offset (KSP/Bumped, KSP/Bumped Specular, Unity Standard, ...)
-        //   specular:   _SpecColor and _Shininess, with the gloss in the alpha of _MainTex (KSP/Specular,
-        //               KSP/Bumped Specular). Shaders that use that alpha for transparency give no gloss.
-        // A material without these keeps a flat surface without specular.
+        //   specular:   _SpecColor (or _SpecTint) and _Shininess. The gloss is the alpha of _MainTex for KSP/Specular and
+        //               KSP/Bumped Specular, or the brightness of _SpecMap for KSP/Bumped Specular (Mapped). Shaders that
+        //               use the alpha of _MainTex for transparency give no gloss.
+        // Everything is reset first, so a material without these (or a variant that drops them) gives a flat surface
+        // without specular.
         private static void CopySurface(Material from, Material to)
         {
+            to.SetTexture("_BumpMap", FlatNormal());
+            to.SetTextureScale("_BumpMap", Vector2.one);
+            to.SetTextureOffset("_BumpMap", Vector2.zero);
+            to.SetTexture("_GlossTex", Texture2D.whiteTexture);
+            to.SetTextureScale("_GlossTex", Vector2.one);
+            to.SetTextureOffset("_GlossTex", Vector2.zero);
+            to.SetFloat("_GlossFromRgb", 0f);
+            to.SetColor("_SpecColor", Color.black);
             if (from == null)
             {
                 return;
@@ -175,11 +215,20 @@ namespace VesselPainter.Paint
             string shaderName = from.shader != null ? from.shader.name : "";
             bool alphaIsGloss = shaderName.Contains("Specular") && !shaderName.Contains("Alpha") && !shaderName.Contains("Transparent")
                 && !shaderName.Contains("Cutoff");
-            if (from.HasProperty("_SpecColor") && from.HasProperty("_Shininess"))
+            string specColor = from.HasProperty("_SpecColor") ? "_SpecColor" : from.HasProperty("_SpecTint") ? "_SpecTint" : null;
+            if (specColor != null && from.HasProperty("_Shininess"))
             {
-                to.SetColor("_SpecColor", from.GetColor("_SpecColor"));
+                to.SetColor("_SpecColor", from.GetColor(specColor));
                 to.SetFloat("_Shininess", from.GetFloat("_Shininess"));
-                if (alphaIsGloss && from.HasProperty("_MainTex") && from.GetTexture("_MainTex") != null)
+                if (from.HasProperty("_SpecMap") && from.GetTexture("_SpecMap") != null)
+                {
+                    // Mapped specular: a separate specular map, read as brightness.
+                    to.SetTexture("_GlossTex", from.GetTexture("_SpecMap"));
+                    to.SetTextureScale("_GlossTex", from.GetTextureScale("_SpecMap"));
+                    to.SetTextureOffset("_GlossTex", from.GetTextureOffset("_SpecMap"));
+                    to.SetFloat("_GlossFromRgb", 1f);
+                }
+                else if (alphaIsGloss && from.HasProperty("_MainTex") && from.GetTexture("_MainTex") != null)
                 {
                     to.SetTexture("_GlossTex", from.GetTexture("_MainTex"));
                     to.SetTextureScale("_GlossTex", from.GetTextureScale("_MainTex"));

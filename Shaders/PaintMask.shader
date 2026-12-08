@@ -5,7 +5,8 @@
 //
 // The surface detail comes from the part's own material, copied by the paint tool, on the part's UVs (UV0):
 //   _BumpMap   normal map, so the paint follows the part's bumps and panel lines
-//   _GlossTex  gloss in the alpha channel (KSP's specular shaders keep it in the alpha of _MainTex)
+//   _GlossTex  gloss: its alpha (KSP's specular shaders keep it in the alpha of _MainTex), or its brightness when
+//              _GlossFromRgb is 1 (the separate _SpecMap of KSP/Bumped Specular (Mapped))
 //   _SpecColor, _Shininess  specular colour and size of the highlight
 // A part without these gets a flat normal and no specular (black _SpecColor).
 Shader "Hidden/VesselPainter/PaintMask"
@@ -18,7 +19,8 @@ Shader "Hidden/VesselPainter/PaintMask"
         _Color2 ("Layer 3 colour", Color) = (0.15, 0.35, 0.85, 1)
         _Color3 ("Layer 4 colour", Color) = (0.95, 0.85, 0.15, 1)
         _BumpMap ("Normal map (from the part)", 2D) = "bump" {}
-        _GlossTex ("Gloss in alpha (from the part)", 2D) = "white" {}
+        _GlossTex ("Gloss (from the part)", 2D) = "white" {}
+        _GlossFromRgb ("Gloss from RGB brightness instead of alpha", Float) = 0
         _SpecColor ("Specular colour (from the part)", Color) = (0, 0, 0, 1)
         _Shininess ("Shininess (from the part)", Range(0.01, 1)) = 0.078125
     }
@@ -42,6 +44,7 @@ Shader "Hidden/VesselPainter/PaintMask"
         fixed4 _Color2;
         fixed4 _Color3;
         half _Shininess;
+        half _GlossFromRgb;
         // _SpecColor is declared by Unity's lighting include for BlinnPhong.
 
         struct Input
@@ -62,7 +65,8 @@ Shader "Hidden/VesselPainter/PaintMask"
 
             o.Albedo = paint;
             o.Normal = UnpackNormal(tex2D(_BumpMap, IN.uv_BumpMap));
-            o.Gloss = tex2D(_GlossTex, IN.uv_GlossTex).a;
+            fixed4 gloss = tex2D(_GlossTex, IN.uv_GlossTex);
+            o.Gloss = lerp(gloss.a, dot(gloss.rgb, fixed3(0.299, 0.587, 0.114)), _GlossFromRgb);
             o.Specular = _Shininess;
             // Each layer's colour alpha scales its share of the opacity, so a colour with alpha below 1 gives see-through paint.
             o.Alpha = saturate(_Color0.a * m.r + _Color1.a * m.g + _Color2.a * m.b + _Color3.a * m.a);

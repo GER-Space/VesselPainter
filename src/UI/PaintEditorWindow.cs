@@ -273,15 +273,41 @@ namespace VesselPainter.UI
             return metres < 1f ? Mathf.RoundToInt(metres * 100f) + " cm" : metres.ToString("0.00") + " m";
         }
 
+        // The colour over a checkerboard, so its alpha (how see-through the paint is) shows.
         private static void DrawSwatch(Rect rect, Color color)
         {
             float max = Mathf.Max(1f, Mathf.Max(color.r, Mathf.Max(color.g, color.b)));
+            Rect inner = new Rect(rect.x + 3f, rect.y + 3f, rect.width - 6f, rect.height - 6f);
             Color previous = GUI.color;
             GUI.color = Color.black;
             GUI.DrawTexture(new Rect(rect.x + 2f, rect.y + 2f, rect.width - 4f, rect.height - 4f), Texture2D.whiteTexture);
-            GUI.color = new Color(color.r / max, color.g / max, color.b / max, 1f);
-            GUI.DrawTexture(new Rect(rect.x + 3f, rect.y + 3f, rect.width - 6f, rect.height - 6f), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            GUI.DrawTextureWithTexCoords(inner, Checker(), new Rect(0f, 0f, inner.width / CheckerCell, inner.height / CheckerCell));
+            GUI.color = new Color(color.r / max, color.g / max, color.b / max, Mathf.Clamp01(color.a));
+            GUI.DrawTexture(inner, Texture2D.whiteTexture);
             GUI.color = previous;
+        }
+
+        // Two by two grey checker cells, tiled every CheckerCell pixels.
+        private const float CheckerCell = 12f;
+        private static Texture2D checker;
+
+        private static Texture2D Checker()
+        {
+            if (checker == null)
+            {
+                checker = new Texture2D(2, 2, TextureFormat.RGBA32, false)
+                {
+                    name = "VesselPainterChecker",
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Repeat
+                };
+                Color light = new Color(0.8f, 0.8f, 0.8f, 1f);
+                Color dark = new Color(0.45f, 0.45f, 0.45f, 1f);
+                checker.SetPixels(new[] { light, dark, dark, light });
+                checker.Apply(false);
+            }
+            return checker;
         }
     }
 }
