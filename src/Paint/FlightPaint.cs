@@ -4,13 +4,13 @@ using UnityEngine;
 
 namespace VesselPainter.Paint
 {
-    // Starts the flight handler. The addon instance is destroyed when the scene changes, so the handler is kept
-    // in a plain object instead, which keeps its event subscriptions in every scene.
-    [KSPAddon(KSPAddon.Startup.EveryScene, false)]
+    // Loaded once per game session and kept across scene changes, so the handler's event subscriptions stay in place.
+    [KSPAddon(KSPAddon.Startup.Instantly, true)]
     public class FlightPaint : MonoBehaviour
     {
-        private void Start()
+        private void Awake()
         {
+            DontDestroyOnLoad(gameObject);
             FlightPaintHandler.Initialize();
         }
     }
@@ -21,9 +21,9 @@ namespace VesselPainter.Paint
     {
         private static FlightPaintHandler instance;
 
-        // Set in the editor from the craft as it last changed: each part keyed by the Part object, and the craft's id.
-        // A launch uses the same Part objects, so the key does not depend on the order of the vessel's parts.
-        private readonly Dictionary<Part, string> editorKeys = new Dictionary<Part, string>();
+        // Set in the editor when the craft is saved or changed: each part's persistentId mapped to its paint key, and the
+        // craft's id. A launch creates new Part objects, so the parts are matched by persistentId instead.
+        private readonly Dictionary<uint, string> editorKeys = new Dictionary<uint, string>();
         private uint editorCraftId;
 
         // Overlays created in flight, by renderer. Entries for renderers that no longer exist are removed.
@@ -64,7 +64,7 @@ namespace VesselPainter.Paint
             {
                 if (parts[i] != null)
                 {
-                    editorKeys[parts[i]] = PaintTool.PartKey(i, parts[i]);
+                    editorKeys[parts[i].persistentId] = PaintTool.PartKey(i, parts[i]);
                 }
             }
         }
@@ -94,16 +94,21 @@ namespace VesselPainter.Paint
         // Copies the paint of the craft in the editor into the flight folders, if this vessel is that craft's launch.
         private void CopyLaunchPaint(Vessel vessel)
         {
-            bool launch = false;
+            if (editorKeys.Count == 0 || vessel.parts.Count == 0)
+            {
+                return;
+            }
+
+            int matched = 0;
             foreach (Part part in vessel.parts)
             {
-                if (part != null && editorKeys.ContainsKey(part))
+                if (part != null && editorKeys.ContainsKey(part.persistentId))
                 {
-                    launch = true;
-                    break;
+                    matched++;
                 }
             }
-            if (!launch)
+            Log.UserInfo("flight: launch check, " + vessel.parts.Count + " flight parts, " + editorKeys.Count + " editor parts, " + matched + " matched by id");
+            if (matched == 0)
             {
                 return;
             }
@@ -112,7 +117,7 @@ namespace VesselPainter.Paint
             foreach (Part part in vessel.parts)
             {
                 string key;
-                if (part == null || !editorKeys.TryGetValue(part, out key))
+                if (part == null || !editorKeys.TryGetValue(part.persistentId, out key))
                 {
                     continue;
                 }
