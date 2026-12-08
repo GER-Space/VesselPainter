@@ -7,7 +7,8 @@ using UnityEngine;
 namespace VesselPainter.Paint
 {
     // Paint is kept outside the craft file, in GameData/VesselPainter/PluginData/Cache/<craft persistentId>/.
-    // Each mask is a PNG named <part persistentId>_<renderer path>.png. The four layer colours are kept in palette.txt.
+    // Each mask is a PNG named <part key>@<renderer path>.png. A part key is its position in the craft and its part name,
+    // because part persistentIds change while the editor is open. The four layer colours are kept in palette.txt.
     // At most VesselPainterSettings.MaxCachedCrafts craft folders are kept; the least recently used ones are removed first.
     public static class PaintCache
     {
@@ -24,27 +25,27 @@ namespace VesselPainter.Paint
             return Path.Combine(Folder, craftId.ToString(CultureInfo.InvariantCulture));
         }
 
-        public static string MaskPath(uint craftId, uint partId, string rendererPath)
+        public static string MaskPath(uint craftId, string partKey, string rendererPath)
         {
-            return Path.Combine(CraftFolder(craftId), partId + "_" + Sanitize(rendererPath) + ".png");
+            return Path.Combine(CraftFolder(craftId), Sanitize(partKey + "@" + rendererPath) + ".png");
         }
 
-        public static bool HasMask(uint craftId, uint partId, string rendererPath)
+        public static bool HasMask(uint craftId, string partKey, string rendererPath)
         {
-            return File.Exists(MaskPath(craftId, partId, rendererPath));
+            return File.Exists(MaskPath(craftId, partKey, rendererPath));
         }
 
         public static void SaveMask(PaintOverlay overlay)
         {
             string folder = CraftFolder(overlay.CraftId);
             Directory.CreateDirectory(folder);
-            File.WriteAllBytes(MaskPath(overlay.CraftId, overlay.PartId, overlay.RendererPath), overlay.EncodeMask());
+            File.WriteAllBytes(MaskPath(overlay.CraftId, overlay.PartKey, overlay.RendererPath), overlay.EncodeMask());
             Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow);
         }
 
         public static bool TryLoadMask(PaintOverlay overlay)
         {
-            string path = MaskPath(overlay.CraftId, overlay.PartId, overlay.RendererPath);
+            string path = MaskPath(overlay.CraftId, overlay.PartKey, overlay.RendererPath);
             if (!File.Exists(path))
             {
                 return false;
@@ -64,27 +65,11 @@ namespace VesselPainter.Paint
             }
         }
 
-        // persistentIds of the parts of one craft that have a cached mask.
-        public static HashSet<uint> CachedPartIds(uint craftId)
+        // True when the craft has at least one cached mask.
+        public static bool HasAnyMask(uint craftId)
         {
-            var ids = new HashSet<uint>();
             string folder = CraftFolder(craftId);
-            if (!Directory.Exists(folder))
-            {
-                return ids;
-            }
-
-            foreach (string file in Directory.GetFiles(folder, "*.png"))
-            {
-                string name = Path.GetFileNameWithoutExtension(file);
-                int underscore = name.IndexOf('_');
-                uint id;
-                if (underscore > 0 && uint.TryParse(name.Substring(0, underscore), out id))
-                {
-                    ids.Add(id);
-                }
-            }
-            return ids;
+            return Directory.Exists(folder) && Directory.GetFiles(folder, "*.png").Length > 0;
         }
 
         // Removes the least recently used craft folders until no more than maxCrafts remain. The current craft is kept.

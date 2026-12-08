@@ -534,13 +534,20 @@ namespace VesselPainter.Paint
             if (part != null && TryCurrentCraft(out craftId))
             {
                 overlay.CraftId = craftId;
-                overlay.PartId = part.persistentId;
+                overlay.PartKey = PartKey(EditorLogic.fetch.ship.Parts.IndexOf(part), part);
                 overlay.RendererPath = RendererPath(target, part);
                 PaintCache.TryLoadMask(overlay);
             }
             overlays[target] = overlay;
             Log.UserInfo("overlay for " + target.gameObject.name + ": " + overlay.Describe());
             return overlay;
+        }
+
+        // A part's key in the paint cache: its position in the craft and its part name. Stable across loads of the craft,
+        // unlike its persistentId, which changes while the editor is open.
+        private static string PartKey(int index, Part part)
+        {
+            return index + "@" + part.partName;
         }
 
         // The path of a renderer inside its part, used as its key in the paint cache.
@@ -598,21 +605,23 @@ namespace VesselPainter.Paint
             }
 
             PaintCache.Touch(craftId);
-            HashSet<uint> ids = PaintCache.CachedPartIds(craftId);
-            Log.UserInfo("restore: craft " + craftId + ", " + ids.Count + " cached parts, " + EditorLogic.fetch.ship.Parts.Count + " parts in the craft");
-            if (ids.Count == 0)
+            if (!PaintCache.HasAnyMask(craftId))
             {
                 return;
             }
 
             var restored = new List<PaintOverlay>();
-            foreach (Part part in EditorLogic.fetch.ship.Parts)
+            List<Part> parts = EditorLogic.fetch.ship.Parts;
+            Log.UserInfo("restore: craft " + craftId + ", " + parts.Count + " parts in the craft");
+            for (int index = 0; index < parts.Count; index++)
             {
-                if (part == null || !ids.Contains(part.persistentId))
+                Part part = parts[index];
+                if (part == null)
                 {
                     continue;
                 }
 
+                string key = PartKey(index, part);
                 foreach (MeshRenderer renderer in part.GetComponentsInChildren<MeshRenderer>())
                 {
                     if (renderer == null || renderer.gameObject.name == PaintOverlay.ObjectName || !MeshPicker.IsReadable(renderer))
@@ -620,8 +629,8 @@ namespace VesselPainter.Paint
                         continue;
                     }
 
-                    bool cached = PaintCache.HasMask(craftId, part.persistentId, RendererPath(renderer, part));
-                    Log.UserInfo("restore: part " + part.persistentId + " renderer " + RendererPath(renderer, part) + " cached " + cached);
+                    bool cached = PaintCache.HasMask(craftId, key, RendererPath(renderer, part));
+                    Log.UserInfo("restore: part " + key + " renderer " + RendererPath(renderer, part) + " cached " + cached);
                     if (cached)
                     {
                         PaintOverlay restoredOverlay = GetOrCreateOverlay(renderer);

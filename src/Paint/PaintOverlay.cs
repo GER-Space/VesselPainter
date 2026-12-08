@@ -31,9 +31,9 @@ namespace VesselPainter.Paint
         // Strongest weight each texel has received during the current stroke. Cleared when the stroke ends.
         private float[] strokeCover;
 
-        // Where this overlay is kept in the paint cache: the part's persistentId and the renderer's path in the part.
+        // Where this overlay is kept in the paint cache: the part's key in the craft and the renderer's path in the part.
         public uint CraftId;
-        public uint PartId;
+        public string PartKey;
         public string RendererPath;
 
         // True when the mask has changed since it was last saved.
