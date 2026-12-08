@@ -4,7 +4,8 @@
 // set up by the paint tool.
 //
 // The surface detail comes from the part's own material, copied by the paint tool, on the part's UVs (UV0):
-//   _BumpMap   normal map, so the paint follows the part's bumps and panel lines
+//   _BumpMap   normal map, so the paint follows the part's bumps and panel lines (read like KSP stores them: DXT5nm,
+//              x in alpha, y in green)
 //   _GlossTex  gloss: its alpha (KSP's specular shaders keep it in the alpha of _MainTex), or its brightness when
 //              _GlossFromRgb is 1 (the separate _SpecMap of KSP/Bumped Specular (Mapped))
 //   _SpecColor, _Shininess  specular colour and size of the highlight
@@ -64,7 +65,14 @@ Shader "Hidden/VesselPainter/PaintMask"
             float3 paint = (_Color0.rgb * m.r + _Color1.rgb * m.g + _Color2.rgb * m.b + _Color3.rgb * m.a) / max(w, 1e-5);
 
             o.Albedo = paint;
-            o.Normal = UnpackNormal(tex2D(_BumpMap, IN.uv_BumpMap));
+            // KSP converts part normal maps (_NRM) to the DXT5nm layout: x in alpha, y in green. Unity 2019's UnpackNormal
+            // reads x as red times alpha, which is only right when red is 1; on KSP's textures it tilted the paint's
+            // normals and gave a light and a dark half on parts with mirrored UVs (seen on the BACC Thumper).
+            fixed4 packed = tex2D(_BumpMap, IN.uv_BumpMap);
+            fixed3 normal;
+            normal.xy = packed.ag * 2 - 1;
+            normal.z = sqrt(1 - saturate(dot(normal.xy, normal.xy)));
+            o.Normal = normal;
             fixed4 gloss = tex2D(_GlossTex, IN.uv_GlossTex);
             o.Gloss = lerp(gloss.a, dot(gloss.rgb, fixed3(0.299, 0.587, 0.114)), _GlossFromRgb);
             o.Specular = _Shininess;

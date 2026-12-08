@@ -182,10 +182,10 @@ namespace VesselPainter.Paint
             }
         }
 
-        // A normal map that leaves the surface flat. Unity 2019's UnpackNormal reads x as red times alpha (so it handles
-        // both plain RG normal maps and DXT5nm, where x is in alpha and red is 1) and y from green. Flat needs both at 0.5:
-        // red 0.5 with alpha 1. An alpha of 0.5 gave x = 0.25, which tilted every normal sideways and made parts without a
-        // normal map (such as nose cones) look dented.
+        // A normal map that leaves the surface flat. The shader reads it like KSP stores normal maps (DXT5nm): x from
+        // alpha, y from green, so flat is alpha 0.5 and green 0.5. Red is 1, so the texture is also flat for Unity's own
+        // UnpackNormal (x = red times alpha). An earlier texture with x away from 0.5 tilted the normals and made parts
+        // without a normal map (such as nose cones) look dented.
         private static Texture2D flatNormal;
 
         private static Texture2D FlatNormal()
@@ -193,7 +193,7 @@ namespace VesselPainter.Paint
             if (flatNormal == null)
             {
                 flatNormal = new Texture2D(1, 1, TextureFormat.RGBA32, false, true) { name = "VesselPainterFlatNormal" };
-                flatNormal.SetPixel(0, 0, new Color(0.5f, 0.5f, 1f, 1f));
+                flatNormal.SetPixel(0, 0, new Color(1f, 0.5f, 1f, 0.5f));
                 flatNormal.Apply(false);
             }
             return flatNormal;
