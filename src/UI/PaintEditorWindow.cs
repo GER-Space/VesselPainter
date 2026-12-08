@@ -183,8 +183,8 @@ namespace VesselPainter.UI
             ShapeButton(PaintOverlay.BrushShape.Square, "shape_square", "Square brush, square on the screen; turn it with Angle");
             ShapeButton(PaintOverlay.BrushShape.Diamond, "shape_diamond", "Diamond brush; turn it with Angle");
             ShapeButton(PaintOverlay.BrushShape.Star, "shape_star", "Five-pointed star, one point up; turn it with Angle");
-            ShapeButton(PaintOverlay.BrushShape.Line, "shape_line", "Line: a bar across the brush, one fifth as thick as long; turn it with Angle");
-            ShapeButton(PaintOverlay.BrushShape.Dots, "shape_dots", "Three dots: the line cut in five, with the second and fourth piece left out");
+            ShapeButton(PaintOverlay.BrushShape.Line, "shape_line", "Line: an upright bar, one fifth as thick as long; on a line it paints a wide stripe");
+            ShapeButton(PaintOverlay.BrushShape.Dots, "shape_dots", "Three dots: the upright bar cut in five, second and fourth piece left out; on a line, three parallel stripes");
             GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
             if (tool.Shape != PaintOverlay.BrushShape.Round)

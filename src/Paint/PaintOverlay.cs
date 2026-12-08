@@ -17,8 +17,10 @@ namespace VesselPainter.Paint
         // square on screen; round is measured in 3D, as before.
         public enum BrushShape { Round, Square, Diamond, Star, Line, Dots }
 
-        // Line: a bar across the brush (from -1 to 1 along its sideways axis) whose thickness is one fifth of its length.
-        // Dots: that bar cut into five equal pieces with the second and fourth left out, so three squares remain.
+        // Line: an upright bar through the brush (from -1 to 1 along its up axis) whose thickness is one fifth of its length.
+        // Dots: that bar cut into five equal pieces with the second and fourth left out, so three squares remain, one above
+        // the other. On a line, whose direction is the brush's sideways axis, they stand across the line: the line shape
+        // paints a wide stripe and the dots three parallel stripes.
         public const float BarHalfThickness = 0.2f;
         public static readonly float[] DotCentres = { -0.8f, 0f, 0.8f };
 
@@ -1014,13 +1016,13 @@ namespace VesselPainter.Paint
                     distance = Mathf.Abs(u) + Mathf.Abs(v);
                     break;
                 case BrushShape.Line:
-                    distance = BarDistance(Mathf.Abs(u), Mathf.Abs(v), 1f);
+                    distance = BarDistance(Mathf.Abs(v), Mathf.Abs(u), 1f);
                     break;
                 case BrushShape.Dots:
                     distance = float.MaxValue;
                     foreach (float centre in DotCentres)
                     {
-                        distance = Mathf.Min(distance, BarDistance(Mathf.Abs(u - centre), Mathf.Abs(v), BarHalfThickness));
+                        distance = Mathf.Min(distance, BarDistance(Mathf.Abs(v - centre), Mathf.Abs(u), BarHalfThickness));
                     }
                     break;
                 default:

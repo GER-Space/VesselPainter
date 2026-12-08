@@ -664,6 +664,17 @@ namespace VesselPainter.Paint
             };
         }
 
+        // The same outline turned upright (x and y swapped), for the line and dots shapes.
+        private static List<Vector2> Upright(List<Vector2> points)
+        {
+            var turned = new List<Vector2>(points.Count);
+            foreach (Vector2 p in points)
+            {
+                turned.Add(new Vector2(p.y, p.x));
+            }
+            return turned;
+        }
+
         // The brush's outline on the craft at the mouse, at its true size, in the colour of the selected layer.
         private void DrawBrushOutline()
         {
@@ -708,13 +719,13 @@ namespace VesselPainter.Paint
                     }
                     break;
                 case PaintOverlay.BrushShape.Line:
-                    outline.AddRange(Box(0f, 1f, PaintOverlay.BarHalfThickness));
+                    outline.AddRange(Upright(Box(0f, 1f, PaintOverlay.BarHalfThickness)));
                     break;
                 case PaintOverlay.BrushShape.Dots:
                     outlines.Clear();
                     foreach (float centre in PaintOverlay.DotCentres)
                     {
-                        outlines.Add(Box(centre, PaintOverlay.BarHalfThickness, PaintOverlay.BarHalfThickness));
+                        outlines.Add(Upright(Box(centre, PaintOverlay.BarHalfThickness, PaintOverlay.BarHalfThickness)));
                     }
                     break;
                 default:
