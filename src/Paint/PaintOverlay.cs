@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace VesselPainter.Paint
@@ -12,6 +13,9 @@ namespace VesselPainter.Paint
 
         // Mask resolution in texels, square. Detail is set by this, not by the vertex count of the part.
         private const int MaskSize = 512;
+
+        // Distance between brush stamps along a stroke, as a fraction of the brush radius.
+        private const float StampSpacing = 0.5f;
 
         public readonly MeshRenderer Source;
 
@@ -86,18 +90,39 @@ namespace VesselPainter.Paint
             material.SetColor("_Color3", palette[3]);
         }
 
-        // Adds paint to the mask around worldPoint, within worldRadius (metres on the part), fading out towards the edge.
+        // Paints a straight stroke from one world point to another, with brush stamps along the way.
+        public void PaintSegment(Vector3 worldFrom, Vector3 worldTo, int channel, float worldRadius, float strength)
+        {
+            float spacing = Mathf.Max(worldRadius * StampSpacing, 1e-4f);
+            int count = Mathf.Max(1, Mathf.CeilToInt(Vector3.Distance(worldFrom, worldTo) / spacing));
+
+            var stamps = new Vector3[count + 1];
+            for (int i = 0; i <= count; i++)
+            {
+                stamps[i] = Vector3.Lerp(worldFrom, worldTo, (float)i / count);
+            }
+
+            PaintPath(stamps, channel, worldRadius, strength);
+        }
+
+        // Paints around each world point within worldRadius (metres on the part), fading out towards the edge.
+        // A texel takes its weight from the nearest point, so overlapping stamps do not build up extra paint.
         // The brush is measured on the 3D surface, so its size is the same on every part, whatever the UV scale.
         // Only texels inside a triangle's UV area are painted, so paint never bleeds into another island.
-        public void Paint(Vector3 worldPoint, int channel, float worldRadius, float strength)
+        public void PaintPath(Vector3[] worldPoints, int channel, float worldRadius, float strength)
         {
-            if (channel < 0 || channel > 3 || strength <= 0f || worldRadius <= 0f)
+            if (channel < 0 || channel > 3 || strength <= 0f || worldRadius <= 0f || worldPoints.Length == 0)
             {
                 return;
             }
 
             Transform transform = Source.transform;
-            Vector3 center = transform.InverseTransformPoint(worldPoint);
+            var centers = new Vector3[worldPoints.Length];
+            for (int i = 0; i < worldPoints.Length; i++)
+            {
+                centers[i] = transform.InverseTransformPoint(worldPoints[i]);
+            }
+
             float radius = worldRadius / MaxScale(transform);
             float radiusSquared = radius * radius;
             Color target = UnitColor(channel);
@@ -112,13 +137,13 @@ namespace VesselPainter.Paint
                 Vector3 b = vertices[i1];
                 Vector3 c = vertices[i2];
 
-                // Skip triangles whose 3D box is out of the brush.
-                if (DistanceSquaredToBox(center, a, b, c) >= radiusSquared)
+                // Skip triangles whose 3D box is out of reach of every brush point.
+                if (MinDistanceSquaredToBox(centers, a, b, c) >= radiusSquared)
                 {
                     continue;
                 }
 
-                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], center, radiusSquared, strength, target))
+                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, radiusSquared, strength, target))
                 {
                     changed = true;
                 }
@@ -153,7 +178,7 @@ namespace VesselPainter.Paint
 
         // Paints the texels of one triangle that lie inside its UV area and inside the brush.
         private bool PaintTriangle(Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc,
-            Vector3 center, float radiusSquared, float strength, Color target)
+            Vector3[] centers, float radiusSquared, float strength, Color target)
         {
             float denom = (ub.x - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (ub.y - ua.y);
             if (Mathf.Abs(denom) < 1e-12f)
@@ -191,13 +216,21 @@ namespace VesselPainter.Paint
 
                     // Where this texel sits on the part, to measure the brush in metres.
                     Vector3 position = a * l0 + b * l1 + c * l2;
-                    float distanceSquared = (position - center).sqrMagnitude;
-                    if (distanceSquared >= radiusSquared)
+                    float nearest = float.MaxValue;
+                    for (int i = 0; i < centers.Length; i++)
+                    {
+                        float d = (position - centers[i]).sqrMagnitude;
+                        if (d < nearest)
+                        {
+                            nearest = d;
+                        }
+                    }
+                    if (nearest >= radiusSquared)
                     {
                         continue;
                     }
 
-                    float falloff = 1f - distanceSquared / radiusSquared;
+                    float falloff = 1f - nearest / radiusSquared;
                     int index = y * MaskSize + x;
                     texels[index] = Blend(texels[index], target, strength * falloff);
                     changed = true;
@@ -222,20 +255,30 @@ namespace VesselPainter.Paint
             return (byte)Mathf.Clamp(Mathf.RoundToInt(value * 255f), 0, 255);
         }
 
-        private static float DistanceSquaredToBox(Vector3 point, Vector3 a, Vector3 b, Vector3 c)
+        // Smallest squared distance from any of the points to the box around the triangle.
+        private static float MinDistanceSquaredToBox(Vector3[] points, Vector3 a, Vector3 b, Vector3 c)
         {
             Vector3 min = Vector3.Min(a, Vector3.Min(b, c));
             Vector3 max = Vector3.Max(a, Vector3.Max(b, c));
-            Vector3 nearest = new Vector3(
-                Mathf.Clamp(point.x, min.x, max.x),
-                Mathf.Clamp(point.y, min.y, max.y),
-                Mathf.Clamp(point.z, min.z, max.z));
-            return (nearest - point).sqrMagnitude;
+            float best = float.MaxValue;
+            foreach (Vector3 point in points)
+            {
+                Vector3 nearest = new Vector3(
+                    Mathf.Clamp(point.x, min.x, max.x),
+                    Mathf.Clamp(point.y, min.y, max.y),
+                    Mathf.Clamp(point.z, min.z, max.z));
+                float d = (nearest - point).sqrMagnitude;
+                if (d < best)
+                {
+                    best = d;
+                }
+            }
+            return best;
         }
 
         private static int[] AllTriangles(Mesh mesh)
         {
-            var triangles = new System.Collections.Generic.List<int>();
+            var triangles = new List<int>();
             for (int s = 0; s < mesh.subMeshCount; s++)
             {
                 triangles.AddRange(mesh.GetTriangles(s));

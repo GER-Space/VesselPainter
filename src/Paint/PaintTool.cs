@@ -9,7 +9,9 @@ namespace VesselPainter.Paint
     //   1 2 3 4      select paint layer (R, G, B, A)
     //   C            change the colour of the selected layer
     //   [ and ]      smaller / larger brush
-    //   Left mouse   paint while paint mode is on, outside the colour window and the layer bar
+    //   Left mouse   paint while paint mode is on, outside the colour window and the layer bar; the stroke follows the mouse
+    //   Shift+click  set the start of a line, then Shift+click again on the same part to paint the line
+    //   Escape       cancel a pending line
     public class PaintTool : MonoBehaviour
     {
         // brush radius in metres on the part
@@ -37,13 +39,25 @@ namespace VesselPainter.Paint
         private float radius = 0.05f;
         private bool warnedNotReadable;
         private bool warnedNoMesh;
+
+        // Stroke in progress: the last point painted, so the next frame can fill the gap to the mouse.
+        private bool strokeActive;
+        private MeshRenderer strokeRenderer;
+        private Vector3 strokeLast;
         private bool loggedStroke;
+
+        // Line mode: start point of a line waiting for its end.
+        private bool lineStartSet;
+        private MeshRenderer lineRenderer;
+        private Vector3 lineStart;
 
         private void Update()
         {
             if (Input.GetKeyDown(KeyCode.P))
             {
                 paintMode = !paintMode;
+                CancelLine();
+                EndStroke();
                 Log.UserInfo("paint mode " + (paintMode ? "on" : "off"));
             }
 
@@ -60,17 +74,36 @@ namespace VesselPainter.Paint
             if (Input.GetKeyDown(KeyCode.LeftBracket)) radius = Mathf.Max(MinRadius, radius * 0.8f);
             if (Input.GetKeyDown(KeyCode.RightBracket)) radius = Mathf.Min(MaxRadius, radius * 1.25f);
 
-            if (!Input.GetMouseButton(0))
+            if (Input.GetKeyDown(KeyCode.Escape))
             {
-                loggedStroke = false;
+                CancelLine();
             }
 
-            if (!paintMode || !Input.GetMouseButton(0) || IsOverUi())
+            if (!paintMode || IsOverUi())
             {
+                EndStroke();
                 return;
             }
 
-            PaintUnderMouse();
+            if (IsShiftHeld())
+            {
+                // Line mode: one click per end point, no dragging.
+                EndStroke();
+                if (Input.GetMouseButtonDown(0))
+                {
+                    LineClick();
+                }
+                return;
+            }
+
+            if (Input.GetMouseButton(0))
+            {
+                PaintStroke();
+            }
+            else
+            {
+                EndStroke();
+            }
         }
 
         private void OnGUI()
@@ -81,6 +114,11 @@ namespace VesselPainter.Paint
             {
                 DrawLayerBar();
             }
+        }
+
+        private static bool IsShiftHeld()
+        {
+            return Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         }
 
         private void OpenPickerForLayer(int index)
@@ -146,11 +184,101 @@ namespace VesselPainter.Paint
             return false;
         }
 
-        private void PaintUnderMouse()
+        // Drag painting: each frame paints from the last point to the current mouse position.
+        private void PaintStroke()
         {
-            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
+            MeshRenderer renderer;
+            Vector3 point;
+            if (!TryPickUnderMouse(out renderer, out point))
             {
                 return;
+            }
+
+            PaintOverlay overlay = GetOrCreateOverlay(renderer);
+            if (overlay == null)
+            {
+                return;
+            }
+
+            if (strokeActive && strokeRenderer == renderer)
+            {
+                overlay.PaintSegment(strokeLast, point, layer, radius, StrokeStrength);
+            }
+            else
+            {
+                overlay.PaintSegment(point, point, layer, radius, StrokeStrength);
+            }
+
+            if (!loggedStroke)
+            {
+                // Compare the mouse position with where the hit point projects on screen. They should match.
+                loggedStroke = true;
+                Vector3 projected = EditorCamera.Instance.cam.WorldToScreenPoint(point);
+                Log.UserInfo("stroke: mouse " + Input.mousePosition + ", hit projects to " + projected + ", renderer " + renderer.name
+                    + ", lossyScale " + renderer.transform.lossyScale + ", localScale " + renderer.transform.localScale
+                    + ", mesh " + renderer.GetComponent<MeshFilter>().sharedMesh.name);
+            }
+
+            strokeActive = true;
+            strokeRenderer = renderer;
+            strokeLast = point;
+        }
+
+        private void EndStroke()
+        {
+            strokeActive = false;
+            strokeRenderer = null;
+            loggedStroke = false;
+        }
+
+        // Line mode: the first click sets the start, the second click on the same part paints the line.
+        private void LineClick()
+        {
+            MeshRenderer renderer;
+            Vector3 point;
+            if (!TryPickUnderMouse(out renderer, out point))
+            {
+                return;
+            }
+
+            if (!lineStartSet)
+            {
+                lineStartSet = true;
+                lineRenderer = renderer;
+                lineStart = point;
+                Log.UserInfo("line start set on " + renderer.name);
+                return;
+            }
+
+            if (renderer != lineRenderer)
+            {
+                Log.UserWarning("line end must be on the same part as the start; Escape cancels the line");
+                return;
+            }
+
+            PaintOverlay overlay = GetOrCreateOverlay(renderer);
+            if (overlay != null)
+            {
+                overlay.PaintSegment(lineStart, point, layer, radius, StrokeStrength);
+            }
+            CancelLine();
+        }
+
+        private void CancelLine()
+        {
+            lineStartSet = false;
+            lineRenderer = null;
+        }
+
+        // Finds the visible part mesh under the mouse and the world point where the ray hits it.
+        private bool TryPickUnderMouse(out MeshRenderer bestRenderer, out Vector3 bestPoint)
+        {
+            bestRenderer = null;
+            bestPoint = Vector3.zero;
+
+            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
+            {
+                return false;
             }
 
             Ray ray = EditorCamera.Instance.cam.ScreenPointToRay(Input.mousePosition);
@@ -159,18 +287,16 @@ namespace VesselPainter.Paint
             RaycastHit hit;
             if (!Physics.Raycast(ray, out hit, 1000f))
             {
-                return;
+                return false;
             }
 
             // Only vessel parts can be painted. The ray also hits the hangar, the floor and other scenery.
             Part part = FlightGlobals.GetPartUpwardsCached(hit.collider.gameObject);
             if (part == null)
             {
-                return;
+                return false;
             }
 
-            MeshRenderer bestRenderer = null;
-            Vector3 bestPoint = Vector3.zero;
             float bestDistance = float.MaxValue;
 
             foreach (MeshRenderer candidate in part.FindModelMeshRenderersCached())
@@ -207,26 +333,10 @@ namespace VesselPainter.Paint
                     warnedNoMesh = true;
                     Log.UserWarning("no visible mesh under the cursor on part " + part.name);
                 }
-                return;
+                return false;
             }
 
-            if (!loggedStroke)
-            {
-                // Compare the mouse position with where the hit point projects on screen. They should match.
-                loggedStroke = true;
-                Vector3 projected = EditorCamera.Instance.cam.WorldToScreenPoint(bestPoint);
-                Log.UserInfo("stroke: mouse " + Input.mousePosition + ", hit projects to " + projected + ", renderer " + bestRenderer.name + " of part " + part.name
-                    + ", lossyScale " + bestRenderer.transform.lossyScale + ", localScale " + bestRenderer.transform.localScale
-                    + ", mesh " + bestRenderer.GetComponent<MeshFilter>().sharedMesh.name);
-            }
-
-            PaintOverlay overlay = GetOrCreateOverlay(bestRenderer);
-            if (overlay == null)
-            {
-                return;
-            }
-
-            overlay.Paint(bestPoint, layer, radius, StrokeStrength);
+            return true;
         }
 
         private PaintOverlay GetOrCreateOverlay(MeshRenderer target)
