@@ -26,6 +26,9 @@ namespace VesselPainter.Paint
         private bool launchPending;
         private uint launchCraftId;
 
+        // The save game whose flight paint was last cleaned up in this session.
+        private string cleanedSave;
+
         // Overlays created in flight, by renderer. Entries for renderers that no longer exist are removed.
         private readonly Dictionary<MeshRenderer, PaintOverlay> flightOverlays = new Dictionary<MeshRenderer, PaintOverlay>();
 
@@ -42,6 +45,7 @@ namespace VesselPainter.Paint
 
             instance = new FlightPaintHandler();
             GameEvents.onGameSceneLoadRequested.Add(instance.OnSceneLoadRequested);
+            GameEvents.onLevelWasLoadedGUIReady.Add(instance.OnSceneLoaded);
             // A launch creates its vessel without loading it (Vessel.Initialize), so both events are needed.
             GameEvents.onVesselCreate.Add(instance.OnVesselCreated);
             GameEvents.onVesselLoaded.Add(instance.OnVesselLoaded);
@@ -71,6 +75,23 @@ namespace VesselPainter.Paint
             if (HighLogic.LoadedSceneIsFlight)
             {
                 DestroyAll();
+            }
+        }
+
+        // Cleans up the flight paint once per save game and session, when the Space Center first loads. Every vessel
+        // alive at that point is in persistent.sfs, so no paint a save can still load is removed.
+        private void OnSceneLoaded(GameScenes scene)
+        {
+            if (scene != GameScenes.SPACECENTER || string.IsNullOrEmpty(HighLogic.SaveFolder) || HighLogic.SaveFolder == cleanedSave)
+            {
+                return;
+            }
+
+            cleanedSave = HighLogic.SaveFolder;
+            int removed = PaintCache.CleanFlight();
+            if (removed > 0)
+            {
+                Log.UserInfo("flight: removed the paint of " + removed + " parts that no save file of " + cleanedSave + " uses");
             }
         }
 
@@ -181,7 +202,13 @@ namespace VesselPainter.Paint
             int restored = 0;
             foreach (Part part in vessel.parts)
             {
-                if (part == null || !Directory.Exists(PaintCache.FlightPartFolder(part.persistentId)))
+                if (part == null)
+                {
+                    continue;
+                }
+
+                PaintCache.MoveOldFlightFolder(part.persistentId);
+                if (!Directory.Exists(PaintCache.FlightPartFolder(part.persistentId)))
                 {
                     continue;
                 }

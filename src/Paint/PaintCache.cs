@@ -34,10 +34,92 @@ namespace VesselPainter.Paint
         }
 
         // Paint of a vessel in flight: copied when the craft launches, kept by the flight part's persistentId,
-        // so it is found again when a saved game is loaded. Lives in Cache/Flight/<part persistentId>/.
+        // so it is found again when a saved game is loaded. Lives in Cache/Flight/<save folder>/<part persistentId>/,
+        // so the clean-up of one save game never touches another's.
+        public static string FlightRoot
+        {
+            get { return Path.Combine(Folder, "Flight"); }
+        }
+
+        public static string FlightSaveFolder()
+        {
+            return Path.Combine(FlightRoot, Sanitize(HighLogic.SaveFolder ?? "default"));
+        }
+
         public static string FlightPartFolder(uint partId)
         {
-            return Path.Combine(Path.Combine(Folder, "Flight"), partId.ToString(CultureInfo.InvariantCulture));
+            return Path.Combine(FlightSaveFolder(), partId.ToString(CultureInfo.InvariantCulture));
+        }
+
+        // Earlier versions kept flight paint in Cache/Flight/<part persistentId>/ for all save games. Such a folder is
+        // moved into the current save game the first time one of its parts is loaded.
+        public static void MoveOldFlightFolder(uint partId)
+        {
+            string old = Path.Combine(FlightRoot, partId.ToString(CultureInfo.InvariantCulture));
+            string current = FlightPartFolder(partId);
+            if (!Directory.Exists(old) || Directory.Exists(current))
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(FlightSaveFolder());
+            Directory.Move(old, current);
+        }
+
+        // Removes the flight paint of parts that no save file of the current save game refers to: persistent.sfs,
+        // quicksaves, other saves and KSP's backups. Every "persistentId = " value in those files counts, which keeps
+        // a few folders too many (vessel ids are listed too) but never removes paint a save can still load.
+        // Does nothing when no save file is found.
+        public static int CleanFlight()
+        {
+            string flight = FlightSaveFolder();
+            string saves = Path.Combine(Path.Combine(KSPUtil.ApplicationRootPath, "saves"), HighLogic.SaveFolder ?? "");
+            if (!Directory.Exists(flight) || string.IsNullOrEmpty(HighLogic.SaveFolder) || !Directory.Exists(saves))
+            {
+                return 0;
+            }
+
+            const string IdPrefix = "persistentId = ";
+            var used = new HashSet<string>();
+            foreach (string sfs in Directory.GetFiles(saves, "*.sfs", SearchOption.AllDirectories))
+            {
+                foreach (string line in File.ReadLines(sfs))
+                {
+                    string trimmed = line.Trim();
+                    if (trimmed.StartsWith(IdPrefix, StringComparison.Ordinal))
+                    {
+                        used.Add(trimmed.Substring(IdPrefix.Length).Trim());
+                    }
+                }
+            }
+            if (used.Count == 0)
+            {
+                return 0;
+            }
+
+            int removed = 0;
+            foreach (string dir in Directory.GetDirectories(flight))
+            {
+                if (used.Contains(Path.GetFileName(dir)))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    Directory.Delete(dir, true);
+                    removed++;
+                }
+                catch (Exception e)
+                {
+                    if (!(e is IOException || e is UnauthorizedAccessException))
+                    {
+                        throw;
+                    }
+                    Log.UserWarning("could not remove flight paint " + dir + ": " + e.Message);
+                }
+            }
+            return removed;
         }
 
         public static string FlightMaskPath(uint partId, string rendererPath)

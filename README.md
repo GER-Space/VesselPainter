@@ -26,7 +26,7 @@ Paint strength is a property (`PaintTool.Strength`), so a settings menu can chan
 
 Paint is not written into the craft file. Each craft's masks and its four layer colours (`palette.txt`) are kept in `GameData/VesselPainter/PluginData/Cache/<craft id>/`. Each part is matched by its craft ID (the number after the part name in the craft file) and its part name, so paint comes back when the craft is loaded again, including in the same editor session, and stays with the right part when other parts are added or removed. Parts copied with Alt-click or symmetry take the original's paint.
 
-When a craft launches, from the editor or from the Space Center's launch pad or runway dialog, its paint and colours are copied to `Cache/Flight/<part id>/` for each painted part. Saved games keep the part ids, so the paint comes back when a game is loaded.
+When a craft launches, from the editor or from the Space Center's launch pad or runway dialog, its paint and colours are copied to `Cache/Flight/<save game>/<part id>/` for each painted part. Saved games keep the part ids, so the paint comes back when a game is loaded. When a save game is loaded and the Space Center opens, the paint of parts that none of its save files (including quicksaves and backups) refers to is removed.
 
 Paint made with versions before the craft ID keys has to be repainted.
 
