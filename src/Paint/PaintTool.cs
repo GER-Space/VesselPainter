@@ -57,8 +57,7 @@ namespace VesselPainter.Paint
 
         // Stroke in progress: the last point painted, so the next frame can fill the gap to the mouse.
         private bool strokeActive;
-        private MeshRenderer strokeRenderer;
-        private Vector3 strokeLast;
+        private Vector2 strokeLastScreen;
         private bool loggedStroke;
 
         // Line mode: start point of a line waiting for its end.
@@ -252,50 +251,49 @@ namespace VesselPainter.Paint
             return false;
         }
 
-        // Drag painting: each frame paints from the last point to the current mouse position.
+        // Drag painting: each frame paints along the screen from the last mouse position to the current one.
+        // The line is sampled on the surfaces, so a fast movement fills the gap over curved parts too.
         private void PaintStroke()
         {
-            MeshRenderer renderer;
-            Vector3 point;
-            if (!TryPickAtScreen(Input.mousePosition, out renderer, out point))
-            {
-                return;
-            }
+            Vector2 mouse = Input.mousePosition;
 
-            PaintOverlay overlay = GetOrCreateOverlay(renderer);
-            if (overlay == null)
+            if (strokeActive)
             {
-                return;
-            }
-
-            if (strokeActive && strokeRenderer == renderer)
-            {
-                overlay.PaintSegment(strokeLast, point, layer, radius, Strength);
+                PaintScreenLine(strokeLastScreen, mouse, Strength);
             }
             else
             {
-                overlay.PaintSegment(point, point, layer, radius, Strength);
-            }
+                MeshRenderer renderer;
+                Vector3 point;
+                if (!TryPickAtScreen(mouse, out renderer, out point))
+                {
+                    return;
+                }
 
-            if (!loggedStroke)
-            {
-                // Compare the mouse position with where the hit point projects on screen. They should match.
-                loggedStroke = true;
-                Vector3 projected = EditorCamera.Instance.cam.WorldToScreenPoint(point);
-                Log.UserInfo("stroke: mouse " + Input.mousePosition + ", hit projects to " + projected + ", renderer " + renderer.name
-                    + ", lossyScale " + renderer.transform.lossyScale + ", localScale " + renderer.transform.localScale
-                    + ", mesh " + renderer.GetComponent<MeshFilter>().sharedMesh.name);
+                PaintOverlay overlay = GetOrCreateOverlay(renderer);
+                if (overlay != null)
+                {
+                    overlay.PaintPath(new[] { point }, layer, radius, Strength);
+                }
+
+                if (!loggedStroke)
+                {
+                    // Compare the mouse position with where the hit point projects on screen. They should match.
+                    loggedStroke = true;
+                    Vector3 projected = EditorCamera.Instance.cam.WorldToScreenPoint(point);
+                    Log.UserInfo("stroke: mouse " + mouse + ", hit projects to " + projected + ", renderer " + renderer.name
+                        + ", lossyScale " + renderer.transform.lossyScale + ", localScale " + renderer.transform.localScale
+                        + ", mesh " + renderer.GetComponent<MeshFilter>().sharedMesh.name);
+                }
             }
 
             strokeActive = true;
-            strokeRenderer = renderer;
-            strokeLast = point;
+            strokeLastScreen = mouse;
         }
 
         private void EndStroke()
         {
             strokeActive = false;
-            strokeRenderer = null;
             loggedStroke = false;
         }
 
@@ -317,12 +315,12 @@ namespace VesselPainter.Paint
                 return;
             }
 
-            PaintScreenLine(EditorCamera.Instance.cam.WorldToScreenPoint(lineStart), Input.mousePosition);
+            PaintScreenLine(EditorCamera.Instance.cam.WorldToScreenPoint(lineStart), Input.mousePosition, Strength);
             CancelLine();
         }
 
         // Paints along the screen between two points, so the line follows the surfaces it passes over, across parts.
-        private void PaintScreenLine(Vector2 from, Vector2 to)
+        private void PaintScreenLine(Vector2 from, Vector2 to, float strength)
         {
             float length = Vector2.Distance(from, to);
             int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSampleSpacing), 1, MaxLineSamples);
@@ -351,7 +349,7 @@ namespace VesselPainter.Paint
                 PaintOverlay overlay = GetOrCreateOverlay(pair.Key);
                 if (overlay != null)
                 {
-                    overlay.PaintPath(pair.Value.ToArray(), layer, radius, Strength);
+                    overlay.PaintPath(pair.Value.ToArray(), layer, radius, strength);
                 }
             }
         }
