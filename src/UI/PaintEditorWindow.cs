@@ -10,7 +10,7 @@ namespace VesselPainter.UI
     //   Tool         brush, line, eraser, area fill, clear part, rectangle and lasso selection (with Clear selection)
     //   Mirror mode  everything also happens on the part's symmetry counterparts
     //   Layers       the four paint layers: select one, click its colour to change it (hidden for the eraser)
-    //   Brush        shape (round, square, diamond, star) and angle, size, hardness, and the strength of the current tool (the
+    //   Brush        shape (round, square, diamond, star, line, three dots) and angle, size, hardness, and the strength of the current tool (the
     //                eraser has its own)
     //   Undo         the last strokes, lines and clears (also Ctrl+Z)
     //   Clear craft  removes the paint of the whole craft (asks for a second click)
@@ -183,6 +183,8 @@ namespace VesselPainter.UI
             ShapeButton(PaintOverlay.BrushShape.Square, "shape_square", "Square brush, square on the screen; turn it with Angle");
             ShapeButton(PaintOverlay.BrushShape.Diamond, "shape_diamond", "Diamond brush; turn it with Angle");
             ShapeButton(PaintOverlay.BrushShape.Star, "shape_star", "Five-pointed star, one point up; turn it with Angle");
+            ShapeButton(PaintOverlay.BrushShape.Line, "shape_line", "Line: a bar across the brush, one fifth as thick as long; turn it with Angle");
+            ShapeButton(PaintOverlay.BrushShape.Dots, "shape_dots", "Three dots: the line cut in five, with the second and fourth piece left out");
             GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
             if (tool.Shape != PaintOverlay.BrushShape.Round)

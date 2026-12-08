@@ -652,6 +652,18 @@ namespace VesselPainter.Paint
             previewValid = TryPickAtScreen(Input.mousePosition, out renderer, out previewCenter);
         }
 
+        // A rectangle around (centre, 0) with half sizes in units of the brush radius.
+        private static List<Vector2> Box(float centre, float halfLength, float halfHeight)
+        {
+            return new List<Vector2>
+            {
+                new Vector2(centre - halfLength, -halfHeight),
+                new Vector2(centre + halfLength, -halfHeight),
+                new Vector2(centre + halfLength, halfHeight),
+                new Vector2(centre - halfLength, halfHeight)
+            };
+        }
+
         // The brush's outline on the craft at the mouse, at its true size, in the colour of the selected layer.
         private void DrawBrushOutline()
         {
@@ -672,14 +684,14 @@ namespace VesselPainter.Paint
                 up = cam.transform.up;
             }
 
+            // The shape's outline as one or more closed polygons, in units of the brush radius.
+            var outlines = new List<List<Vector2>>();
             var outline = new List<Vector2>();
+            outlines.Add(outline);
             switch (Shape)
             {
                 case PaintOverlay.BrushShape.Square:
-                    outline.Add(new Vector2(-1f, -1f));
-                    outline.Add(new Vector2(1f, -1f));
-                    outline.Add(new Vector2(1f, 1f));
-                    outline.Add(new Vector2(-1f, 1f));
+                    outline.AddRange(Box(0f, 1f, 1f));
                     break;
                 case PaintOverlay.BrushShape.Diamond:
                     outline.Add(new Vector2(1f, 0f));
@@ -695,6 +707,16 @@ namespace VesselPainter.Paint
                         outline.Add(new Vector2(Mathf.Cos(a) * r, Mathf.Sin(a) * r));
                     }
                     break;
+                case PaintOverlay.BrushShape.Line:
+                    outline.AddRange(Box(0f, 1f, PaintOverlay.BarHalfThickness));
+                    break;
+                case PaintOverlay.BrushShape.Dots:
+                    outlines.Clear();
+                    foreach (float centre in PaintOverlay.DotCentres)
+                    {
+                        outlines.Add(Box(centre, PaintOverlay.BarHalfThickness, PaintOverlay.BarHalfThickness));
+                    }
+                    break;
                 default:
                     for (int i = 0; i < 32; i++)
                     {
@@ -706,24 +728,28 @@ namespace VesselPainter.Paint
 
             Color colour = tool == Tool.Eraser ? Color.white : palette[layer];
             Color previous = GUI.color;
-            for (int i = 0; i < outline.Count; i++)
+            foreach (List<Vector2> shape in outlines)
             {
-                Vector2 a = outline[i];
-                Vector2 b = outline[(i + 1) % outline.Count];
-                for (int k = 0; k < 4; k++)
+                for (int i = 0; i < shape.Count; i++)
                 {
-                    Vector2 p = Vector2.Lerp(a, b, k / 4f);
-                    Vector3 screen = cam.WorldToScreenPoint(previewCenter + (right * p.x + up * p.y) * radius);
-                    if (screen.z < 0f)
+                    Vector2 a = shape[i];
+                    Vector2 b = shape[(i + 1) % shape.Count];
+                    int steps = Mathf.Max(2, Mathf.CeilToInt(Vector2.Distance(a, b) * 8f));
+                    for (int k = 0; k < steps; k++)
                     {
-                        continue;
-                    }
+                        Vector2 p = Vector2.Lerp(a, b, (float)k / steps);
+                        Vector3 screen = cam.WorldToScreenPoint(previewCenter + (right * p.x + up * p.y) * radius);
+                        if (screen.z < 0f)
+                        {
+                            continue;
+                        }
 
-                    float y = Screen.height - screen.y;
-                    GUI.color = Color.black;
-                    GUI.DrawTexture(new Rect(screen.x - 2f, y - 2f, 4f, 4f), Texture2D.whiteTexture);
-                    GUI.color = new Color(colour.r, colour.g, colour.b, 1f);
-                    GUI.DrawTexture(new Rect(screen.x - 1f, y - 1f, 2f, 2f), Texture2D.whiteTexture);
+                        float y = Screen.height - screen.y;
+                        GUI.color = Color.black;
+                        GUI.DrawTexture(new Rect(screen.x - 2f, y - 2f, 4f, 4f), Texture2D.whiteTexture);
+                        GUI.color = new Color(colour.r, colour.g, colour.b, 1f);
+                        GUI.DrawTexture(new Rect(screen.x - 1f, y - 1f, 2f, 2f), Texture2D.whiteTexture);
+                    }
                 }
             }
             GUI.color = previous;

@@ -15,7 +15,12 @@ namespace VesselPainter.Paint
 
         // Brush shapes. Square and diamond are measured along two axes on the screen (given in world space), so they look
         // square on screen; round is measured in 3D, as before.
-        public enum BrushShape { Round, Square, Diamond, Star }
+        public enum BrushShape { Round, Square, Diamond, Star, Line, Dots }
+
+        // Line: a bar across the brush (from -1 to 1 along its sideways axis) whose thickness is one fifth of its length.
+        // Dots: that bar cut into five equal pieces with the second and fourth left out, so three squares remain.
+        public const float BarHalfThickness = 0.2f;
+        public static readonly float[] DotCentres = { -0.8f, 0f, 0.8f };
 
         // A regular five-pointed star: the inner corners lie at this fraction of the outer radius.
         public const float StarInnerRadius = 0.381966f;
@@ -1008,11 +1013,30 @@ namespace VesselPainter.Paint
                 case BrushShape.Diamond:
                     distance = Mathf.Abs(u) + Mathf.Abs(v);
                     break;
+                case BrushShape.Line:
+                    distance = BarDistance(Mathf.Abs(u), Mathf.Abs(v), 1f);
+                    break;
+                case BrushShape.Dots:
+                    distance = float.MaxValue;
+                    foreach (float centre in DotCentres)
+                    {
+                        distance = Mathf.Min(distance, BarDistance(Mathf.Abs(u - centre), Mathf.Abs(v), BarHalfThickness));
+                    }
+                    break;
                 default:
                     distance = StarDistance(u, v);
                     break;
             }
             return distance * distance;
+        }
+
+        // For a bar of half length halfLength and half thickness BarHalfThickness: 0 where the bar is thickest inside, 1 on
+        // its edge, more outside. Measured from the edge inwards in units of the half thickness, so the hardness fades the
+        // ends and the sides over the same width.
+        private static float BarDistance(float along, float across, float halfLength)
+        {
+            float depth = Mathf.Min(halfLength - along, BarHalfThickness - across);
+            return Mathf.Max(0f, 1f - depth / BarHalfThickness);
         }
 
         // Distance from the centre of a five-pointed star with one point up and outer radius 1, as a fraction of the
