@@ -19,6 +19,8 @@ namespace VesselPainter.UI
         private const float Width = 280f;
         private const float ToolButtonSize = 38f;
         private const float ActionButtonHeight = 30f;
+        private const float LayerRowHeight = 24f;
+        private const float SliderRowHeight = 22f;
         private const float ConfirmSeconds = 3f;
         private const string IconFolder = "VesselPainter/Icons/";
 
@@ -47,7 +49,7 @@ namespace VesselPainter.UI
 
         private void DrawWindow(int id)
         {
-            if (GUI.Button(new Rect(windowRect.width - 22f, 2f, 18f, 16f), "x"))
+            if (GUI.Button(new Rect(windowRect.width - 26f, 4f, 20f, 18f), "x"))
             {
                 tool.SetPaintMode(false);
                 return;
@@ -66,7 +68,7 @@ namespace VesselPainter.UI
             GUILayout.Space(4f);
             GUILayout.Label(Hint(), GUI.skin.box, GUILayout.ExpandWidth(true));
 
-            GUI.DragWindow(new Rect(0f, 0f, windowRect.width - 26f, 20f));
+            GUI.DragWindow(new Rect(0f, 0f, windowRect.width - 30f, 22f));
         }
 
         private void DrawTools()
@@ -98,9 +100,10 @@ namespace VesselPainter.UI
             }
         }
 
+        // The tool buttons share the width of the window evenly.
         private static GUILayoutOption[] ToolSize()
         {
-            return new[] { GUILayout.Width(ToolButtonSize), GUILayout.Height(ToolButtonSize) };
+            return new[] { GUILayout.MinWidth(ToolButtonSize - 6f), GUILayout.ExpandWidth(true), GUILayout.Height(ToolButtonSize) };
         }
 
         private void DrawLayers()
@@ -108,15 +111,17 @@ namespace VesselPainter.UI
             GUILayout.Label("Layers (1 to 4)");
             for (int i = 0; i < LayerNames.Length; i++)
             {
-                GUILayout.BeginHorizontal();
+                GUILayout.BeginHorizontal(GUILayout.Height(LayerRowHeight));
                 bool selected = tool.Layer == i;
-                if (GUILayout.Toggle(selected, "", GUILayout.Width(18f)) && !selected)
+                // KSP's toggle graphic is wider than its box, so it gets its own column and space before the colour field.
+                if (GUILayout.Toggle(selected, "", GUILayout.Width(26f), GUILayout.Height(LayerRowHeight)) && !selected)
                 {
                     SelectLayer(i);
                 }
+                GUILayout.Space(6f);
 
                 // The colour field: a click selects the layer and opens the colour window for it.
-                Rect field = GUILayoutUtility.GetRect(60f, 20f, GUILayout.Width(60f), GUILayout.Height(20f));
+                Rect field = GUILayoutUtility.GetRect(64f, LayerRowHeight, GUILayout.Width(64f), GUILayout.Height(LayerRowHeight));
                 if (GUI.Button(field, new GUIContent("", "Click to change the colour of " + LayerNames[i])))
                 {
                     SelectLayer(i);
@@ -124,10 +129,12 @@ namespace VesselPainter.UI
                 }
                 DrawSwatch(field, tool.LayerColor(i));
 
-                if (GUILayout.Button(LayerNames[i], GUI.skin.label))
+                GUILayout.Space(6f);
+                if (GUILayout.Button(LayerNames[i], GUI.skin.label, GUILayout.Height(LayerRowHeight)))
                 {
                     SelectLayer(i);
                 }
+                GUILayout.FlexibleSpace();
                 GUILayout.EndHorizontal();
             }
         }
@@ -146,20 +153,27 @@ namespace VesselPainter.UI
             GUILayout.Label(tool.CurrentTool == PaintTool.Tool.Eraser ? "Eraser" : "Brush");
 
             // Size on a logarithmic slider, so small brushes get as much of the slider as large ones.
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Size", GUILayout.Width(60f));
             float logMin = Mathf.Log10(PaintTool.MinRadius);
             float logMax = Mathf.Log10(PaintTool.MaxRadius);
-            float logSize = GUILayout.HorizontalSlider(Mathf.Log10(tool.Radius), logMin, logMax);
+            float logSize = SliderRow("Size", Mathf.Log10(tool.Radius), logMin, logMax, FormatSize(tool.Radius * 2f));
             tool.Radius = Mathf.Pow(10f, logSize);
-            GUILayout.Label(FormatSize(tool.Radius * 2f), GUILayout.Width(52f));
-            GUILayout.EndHorizontal();
 
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Strength", GUILayout.Width(60f));
-            tool.Strength = GUILayout.HorizontalSlider(tool.Strength, PaintTool.MinStrength, 1f);
-            GUILayout.Label(Mathf.RoundToInt(tool.Strength * 100f) + " %", GUILayout.Width(52f));
+            tool.Strength = SliderRow("Strength", tool.Strength, PaintTool.MinStrength, 1f, Mathf.RoundToInt(tool.Strength * 100f) + " %");
+        }
+
+        // A label, a slider centred on the label's line, and the value.
+        private static float SliderRow(string label, float value, float min, float max, string valueText)
+        {
+            GUILayout.BeginHorizontal(GUILayout.Height(SliderRowHeight));
+            GUILayout.Label(label, GUILayout.Width(64f), GUILayout.Height(SliderRowHeight));
+            GUILayout.BeginVertical();
+            GUILayout.Space(SliderRowHeight * 0.5f - 3f);
+            value = GUILayout.HorizontalSlider(value, min, max);
+            GUILayout.EndVertical();
+            GUILayout.Space(6f);
+            GUILayout.Label(valueText, GUILayout.Width(52f), GUILayout.Height(SliderRowHeight));
             GUILayout.EndHorizontal();
+            return value;
         }
 
         private void DrawActions()
