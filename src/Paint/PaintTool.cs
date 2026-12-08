@@ -507,6 +507,13 @@ namespace VesselPainter.Paint
 
         private void OnGUI()
         {
+            // KSP's own IMGUI skin (dark panels, stock buttons, toggles and sliders), so the windows look like the game.
+            GUISkin previousSkin = GUI.skin;
+            if (HighLogic.Skin != null)
+            {
+                GUI.skin = HighLogic.Skin;
+            }
+
             picker.OnGUI();
 
             if (paintMode)
@@ -518,6 +525,8 @@ namespace VesselPainter.Paint
                     DrawLinePreview();
                 }
             }
+
+            GUI.skin = previousSkin;
         }
 
         // Dots along the screen line from the start point to the mouse, in the colour of the selected layer.
