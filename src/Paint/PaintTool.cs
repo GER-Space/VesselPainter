@@ -81,6 +81,7 @@ namespace VesselPainter.Paint
             GameEvents.onEditorRedo.Add(OnEditorUndoRedo);
             GameEvents.onEditorShipModified.Add(OnEditorShipModified);
             GameEvents.onEditorPartEvent.Add(OnEditorPartEvent);
+            GameEvents.onEditorRestart.Add(OnEditorRestart);
             RestoreFromCache();
         }
 
@@ -121,8 +122,22 @@ namespace VesselPainter.Paint
             }
         }
 
+        // A new craft: the old parts are destroyed at the end of this frame, so their overlays are removed after it.
+        private void OnEditorRestart()
+        {
+            undoSteps.Clear();
+            undoBefore.Clear();
+            StartCoroutine(PruneAfterFrame());
+        }
+
         private void OnEditorPartEvent(ConstructionEventType type, Part part)
         {
+            if (type == ConstructionEventType.PartDeleted || type == ConstructionEventType.PartSymmetryDeleted)
+            {
+                StartCoroutine(PruneAfterFrame());
+                return;
+            }
+
             if (part == null)
             {
                 return;
@@ -356,7 +371,11 @@ namespace VesselPainter.Paint
             {
                 palette[index] = color;
                 ApplyPalette();
-                PaintCache.SavePalette(palette);
+                uint craftId;
+                if (TryCurrentCraft(out craftId))
+                {
+                    PaintCache.SavePalette(PaintCache.CraftFolder(craftId), palette);
+                }
             });
         }
 
@@ -734,15 +753,11 @@ namespace VesselPainter.Paint
                     any = true;
                 }
             }
-            if (any)
+            uint craftId;
+            if (any && TryCurrentCraft(out craftId))
             {
-                PaintCache.SavePalette(palette);
-
-                uint craftId;
-                if (TryCurrentCraft(out craftId))
-                {
-                    PaintCache.Trim(craftId, VesselPainterSettings.MaxCachedCrafts);
-                }
+                PaintCache.SavePalette(PaintCache.CraftFolder(craftId), palette);
+                PaintCache.Trim(craftId, VesselPainterSettings.MaxCachedCrafts);
             }
         }
 
@@ -755,7 +770,8 @@ namespace VesselPainter.Paint
                 return;
             }
 
-            if (PaintCache.TryLoadPalette(palette))
+            // The craft's own colours, or the old shared palette. A craft with neither keeps the current colours.
+            if (PaintCache.TryLoadPalette(PaintCache.CraftFolder(craftId), palette))
             {
                 ApplyPalette();
             }
@@ -797,10 +813,12 @@ namespace VesselPainter.Paint
             StartCoroutine(RefreshRestored(restored));
         }
 
-        // Re-sends the restored masks at the end of the frame, after the parts are set up.
+        // Re-sends the restored masks at the end of the frame, after the parts are set up. By then the parts of the
+        // previous craft are destroyed, so their overlays are removed too.
         private IEnumerator RefreshRestored(List<PaintOverlay> restored)
         {
             yield return new WaitForEndOfFrame();
+            PruneDestroyed();
             foreach (PaintOverlay overlay in restored)
             {
                 if (overlay != null)
@@ -808,6 +826,49 @@ namespace VesselPainter.Paint
                     overlay.Refresh(palette);
                 }
             }
+        }
+
+        private IEnumerator PruneAfterFrame()
+        {
+            yield return new WaitForEndOfFrame();
+            PruneDestroyed();
+        }
+
+        // Frees the mesh copy, material and mask of overlays whose part is gone (deleted, or replaced by a load, a new
+        // craft or KSP's undo). Unsaved paint is written first. Undo steps that refer to them are dropped.
+        private void PruneDestroyed()
+        {
+            var gone = new List<KeyValuePair<MeshRenderer, PaintOverlay>>();
+            foreach (KeyValuePair<MeshRenderer, PaintOverlay> pair in overlays)
+            {
+                if (pair.Key == null || pair.Value == null || pair.Value.Source == null)
+                {
+                    gone.Add(pair);
+                }
+            }
+            if (gone.Count == 0)
+            {
+                return;
+            }
+
+            SaveDirty();
+            foreach (KeyValuePair<MeshRenderer, PaintOverlay> pair in gone)
+            {
+                overlays.Remove(pair.Key);
+                if (pair.Value == null)
+                {
+                    continue;
+                }
+
+                undoBefore.Remove(pair.Value);
+                strokeOverlays.Remove(pair.Value);
+                foreach (Dictionary<PaintOverlay, Color32[]> step in undoSteps)
+                {
+                    step.Remove(pair.Value);
+                }
+                pair.Value.Destroy();
+            }
+            undoSteps.RemoveAll(step => step.Count == 0);
         }
 
         private static void SetPaintLock(bool locked)
@@ -829,6 +890,7 @@ namespace VesselPainter.Paint
             GameEvents.onEditorRedo.Remove(OnEditorUndoRedo);
             GameEvents.onEditorShipModified.Remove(OnEditorShipModified);
             GameEvents.onEditorPartEvent.Remove(OnEditorPartEvent);
+            GameEvents.onEditorRestart.Remove(OnEditorRestart);
             SaveDirty();
             SetPaintLock(false);
             foreach (PaintOverlay overlay in overlays.Values)

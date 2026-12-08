@@ -59,6 +59,12 @@ namespace VesselPainter.Paint
             {
                 launchPending = false;
             }
+
+            // Leaving flight destroys the vessels; free the overlays' meshes, materials and masks with them.
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                DestroyAll();
+            }
         }
 
         private void OnVesselCreated(Vessel vessel)
@@ -91,6 +97,8 @@ namespace VesselPainter.Paint
         // Copies the craft's paint from the editor cache into the flight folders of the launched vessel's parts.
         private void CopyLaunchPaint(Vessel vessel, uint craftId)
         {
+            // The craft's colours go with each painted part, so later colour changes in the editor do not change this vessel.
+            string paletteSource = PaintCache.ExistingPalettePath(PaintCache.CraftFolder(craftId));
             int copied = 0;
             int paintedParts = 0;
             foreach (Part part in vessel.parts)
@@ -132,6 +140,10 @@ namespace VesselPainter.Paint
                 if (painted)
                 {
                     paintedParts++;
+                    if (paletteSource != null)
+                    {
+                        File.Copy(paletteSource, PaintCache.PalettePath(partFolder), true);
+                    }
                 }
             }
 
@@ -144,16 +156,17 @@ namespace VesselPainter.Paint
         {
             PruneDestroyed();
 
-            Color[] palette = { new Color(0.85f, 0.15f, 0.15f), new Color(0.15f, 0.65f, 0.25f), new Color(0.15f, 0.35f, 0.85f), new Color(0.95f, 0.85f, 0.15f) };
-            PaintCache.TryLoadPalette(palette);
-
             int restored = 0;
             foreach (Part part in vessel.parts)
             {
-                if (part == null)
+                if (part == null || !Directory.Exists(PaintCache.FlightPartFolder(part.persistentId)))
                 {
                     continue;
                 }
+
+                // Each part keeps the colours of the craft it was launched with; docked vessels can differ.
+                Color[] palette = DefaultPalette();
+                PaintCache.TryLoadPalette(PaintCache.FlightPartFolder(part.persistentId), palette);
 
                 foreach (MeshRenderer renderer in part.GetComponentsInChildren<MeshRenderer>())
                 {
@@ -180,6 +193,10 @@ namespace VesselPainter.Paint
                         overlay = new PaintOverlay(renderer, shader, palette);
                         flightOverlays[renderer] = overlay;
                     }
+                    else
+                    {
+                        overlay.SetPalette(palette);
+                    }
 
                     overlay.LoadMask(File.ReadAllBytes(file));
                     restored++;
@@ -189,20 +206,42 @@ namespace VesselPainter.Paint
             Log.UserInfo("flight: restored paint on " + restored + " renderers of " + vessel.vesselName);
         }
 
+        private static Color[] DefaultPalette()
+        {
+            return new[] { new Color(0.85f, 0.15f, 0.15f), new Color(0.15f, 0.65f, 0.25f), new Color(0.15f, 0.35f, 0.85f), new Color(0.95f, 0.85f, 0.15f) };
+        }
+
+        // Frees the overlays of renderers that no longer exist, such as parts of a vessel that unloaded or was destroyed.
         private void PruneDestroyed()
         {
-            var gone = new List<MeshRenderer>();
-            foreach (MeshRenderer renderer in flightOverlays.Keys)
+            var gone = new List<KeyValuePair<MeshRenderer, PaintOverlay>>();
+            foreach (KeyValuePair<MeshRenderer, PaintOverlay> pair in flightOverlays)
             {
-                if (renderer == null)
+                if (pair.Key == null)
                 {
-                    gone.Add(renderer);
+                    gone.Add(pair);
                 }
             }
-            foreach (MeshRenderer renderer in gone)
+            foreach (KeyValuePair<MeshRenderer, PaintOverlay> pair in gone)
             {
-                flightOverlays.Remove(renderer);
+                flightOverlays.Remove(pair.Key);
+                if (pair.Value != null)
+                {
+                    pair.Value.Destroy();
+                }
             }
+        }
+
+        private void DestroyAll()
+        {
+            foreach (PaintOverlay overlay in flightOverlays.Values)
+            {
+                if (overlay != null)
+                {
+                    overlay.Destroy();
+                }
+            }
+            flightOverlays.Clear();
         }
     }
 }

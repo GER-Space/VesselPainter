@@ -8,7 +8,8 @@ namespace VesselPainter.Paint
 {
     // Paint is kept outside the craft file, in GameData/VesselPainter/PluginData/Cache/<craft persistentId>/.
     // Each mask is a PNG named <part key>@<renderer path>.png. A part key is the part's craftID and its part name
-    // (see PaintTool.PartKey), because part persistentIds change while the editor is open. The four layer colours are kept in palette.txt.
+    // (see PaintTool.PartKey), because part persistentIds change while the editor is open. The four layer colours of a craft are kept in its folder
+    // as palette.txt. Older versions kept one palette.txt in the cache folder for all crafts; it is still read as a fallback.
     // At most VesselPainterSettings.MaxCachedCrafts craft folders are kept; the least recently used ones are removed first.
     public static class PaintCache
     {
@@ -133,9 +134,15 @@ namespace VesselPainter.Paint
             }
         }
 
-        public static void SavePalette(Color[] palette)
+        // Path of the palette of a craft or flight part folder, or of the old shared palette when folder is Folder.
+        public static string PalettePath(string folder)
         {
-            Directory.CreateDirectory(Folder);
+            return Path.Combine(folder, PaletteFile);
+        }
+
+        public static void SavePalette(string folder, Color[] palette)
+        {
+            Directory.CreateDirectory(folder);
             var lines = new string[palette.Length];
             for (int i = 0; i < palette.Length; i++)
             {
@@ -145,13 +152,27 @@ namespace VesselPainter.Paint
                     + c.b.ToString("R", CultureInfo.InvariantCulture) + " "
                     + c.a.ToString("R", CultureInfo.InvariantCulture);
             }
-            File.WriteAllLines(Path.Combine(Folder, PaletteFile), lines);
+            File.WriteAllLines(PalettePath(folder), lines);
         }
 
-        // Fills palette only when the file holds a full, readable palette.
-        public static bool TryLoadPalette(Color[] palette)
+        // Fills palette from the palette in folder, or else from the old shared palette. Only a full, readable palette is used.
+        public static bool TryLoadPalette(string folder, Color[] palette)
         {
-            string path = Path.Combine(Folder, PaletteFile);
+            return TryLoadPaletteFile(PalettePath(folder), palette) || TryLoadPaletteFile(PalettePath(Folder), palette);
+        }
+
+        // The palette file to copy with a launch: the craft's own, or the old shared one, or null when there is none.
+        public static string ExistingPalettePath(string folder)
+        {
+            if (File.Exists(PalettePath(folder)))
+            {
+                return PalettePath(folder);
+            }
+            return File.Exists(PalettePath(Folder)) ? PalettePath(Folder) : null;
+        }
+
+        private static bool TryLoadPaletteFile(string path, Color[] palette)
+        {
             if (!File.Exists(path))
             {
                 return false;

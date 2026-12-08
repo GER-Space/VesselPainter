@@ -24,7 +24,11 @@ Paint strength is a property (`PaintTool.Strength`), so a settings menu can chan
 
 ## Paint cache
 
-Paint is not written into the craft file. Each craft's masks are kept in `GameData/VesselPainter/PluginData/Cache/<craft id>/`, and the four layer colours in `palette.txt`. Each part is matched by its position in the craft and its part name, so paint comes back when the craft is loaded again, including in the same editor session.
+Paint is not written into the craft file. Each craft's masks and its four layer colours (`palette.txt`) are kept in `GameData/VesselPainter/PluginData/Cache/<craft id>/`. Each part is matched by its craft ID (the number after the part name in the craft file) and its part name, so paint comes back when the craft is loaded again, including in the same editor session, and stays with the right part when other parts are added or removed. Parts copied with Alt-click or symmetry take the original's paint.
+
+When a craft launches from the editor, its paint and colours are copied to `Cache/Flight/<part id>/` for each painted part. Saved games keep the part ids, so the paint comes back when a game is loaded. Launching from the Space Center's launch pad or runway dialog does not copy paint yet.
+
+Paint made with versions before the craft ID keys has to be repainted.
 
 The cache keeps at most 100 crafts. The least recently used craft is removed first. The limit is set in the KSP game settings under **VesselPainter > Paint Settings > Max cached crafts** (10 to 500).
 
