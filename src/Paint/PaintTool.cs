@@ -17,7 +17,7 @@ namespace VesselPainter.Paint
         // brush radius in metres on the part
         private const float MinRadius = 0.01f;
         private const float MaxRadius = 1f;
-        private const float StrokeStrength = 0.35f;
+        private const float DefaultStrength = 0.35f;
         private const float LayerBarButtonSize = 40f;
         private const float LayerBarSpacing = 44f;
         private const float LayerBarTop = 170f;
@@ -48,6 +48,10 @@ namespace VesselPainter.Paint
         private bool paintMode;
         private int layer;
         private float radius = 0.05f;
+
+        // Paint strength per application, 0..1. Drag strokes apply it every frame; a line applies it once.
+        // Meant to be bound to the settings menu later.
+        public float Strength { get; set; } = DefaultStrength;
         private bool warnedNotReadable;
         private bool warnedNoMesh;
 
@@ -266,11 +270,11 @@ namespace VesselPainter.Paint
 
             if (strokeActive && strokeRenderer == renderer)
             {
-                overlay.PaintSegment(strokeLast, point, layer, radius, StrokeStrength);
+                overlay.PaintSegment(strokeLast, point, layer, radius, Strength);
             }
             else
             {
-                overlay.PaintSegment(point, point, layer, radius, StrokeStrength);
+                overlay.PaintSegment(point, point, layer, radius, Strength);
             }
 
             if (!loggedStroke)
@@ -347,7 +351,7 @@ namespace VesselPainter.Paint
                 PaintOverlay overlay = GetOrCreateOverlay(pair.Key);
                 if (overlay != null)
                 {
-                    overlay.PaintPath(pair.Value.ToArray(), layer, radius, StrokeStrength);
+                    overlay.PaintPath(pair.Value.ToArray(), layer, radius, Strength);
                 }
             }
         }
