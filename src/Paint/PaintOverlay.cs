@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -49,24 +48,72 @@ namespace VesselPainter.Paint
         public GameObject OverlayObject { get { return overlayObject; } }
         public Material Material { get { return materials[0]; } }
 
+        // The triangles, vertices and UV1 layout of a source mesh. Parts of the same type, symmetry copies and every load of
+        // a craft share their meshes, so the layout is worked out once per mesh. The arrays are only read, never changed.
+        private class MeshLayout
+        {
+            public int[] Triangles;
+            public Vector3[] Vertices;
+            public Vector2[] Uv1;
+        }
+
+        private static readonly Dictionary<Mesh, MeshLayout> layouts = new Dictionary<Mesh, MeshLayout>();
+
+        private static MeshLayout LayoutFor(Mesh sourceMesh)
+        {
+            MeshLayout layout;
+            if (layouts.TryGetValue(sourceMesh, out layout))
+            {
+                return layout;
+            }
+
+            // Meshes made at run time (fairings, procedural parts) are destroyed again; drop their layouts.
+            if (layouts.Count > 0 && layouts.Count % 64 == 0)
+            {
+                var gone = new List<Mesh>();
+                foreach (Mesh key in layouts.Keys)
+                {
+                    if (key == null)
+                    {
+                        gone.Add(key);
+                    }
+                }
+                foreach (Mesh key in gone)
+                {
+                    layouts.Remove(key);
+                }
+            }
+
+            Vector2[] uv0 = sourceMesh.uv;
+            if (uv0.Length != sourceMesh.vertexCount)
+            {
+                uv0 = new Vector2[sourceMesh.vertexCount];
+            }
+            int[] triangles = AllTriangles(sourceMesh);
+            layout = new MeshLayout
+            {
+                Triangles = triangles,
+                Vertices = sourceMesh.vertices,
+                Uv1 = UvLayout.Build(uv0, triangles).Uv
+            };
+            layouts[sourceMesh] = layout;
+            return layout;
+        }
+
         public PaintOverlay(MeshRenderer source, Shader shader, Color[] palette)
         {
             Source = source;
 
             Mesh sourceMesh = source.GetComponent<MeshFilter>().sharedMesh;
-            var timer = Stopwatch.StartNew();
 
             mesh = Object.Instantiate(sourceMesh);
             mesh.name = "VesselPainterOverlayMesh";
 
-            Vector2[] uv0 = mesh.uv.Length == mesh.vertexCount ? mesh.uv : new Vector2[mesh.vertexCount];
-            triangles = AllTriangles(mesh);
-            UvLayout.Result layout = UvLayout.Build(uv0, triangles);
-            uv1 = layout.Uv;
+            MeshLayout layout = LayoutFor(sourceMesh);
+            triangles = layout.Triangles;
+            uv1 = layout.Uv1;
+            vertices = layout.Vertices;
             mesh.SetUVs(1, uv1);
-            vertices = mesh.vertices;
-            timer.Stop();
-
 
             mask = new Texture2D(MaskSize, MaskSize, TextureFormat.RGBA32, false, true)
             {

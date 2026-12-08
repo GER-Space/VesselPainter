@@ -14,6 +14,10 @@ namespace VesselPainter.Paint
         private const float Padding = 0.004f;
         private const float ShrinkFactor = 0.9f;
         private const int MaxShrinkSteps = 40;
+        // Halvings between the largest scale that did not fit and the first that did.
+        private const int RefineSteps = 10;
+        // Largest grid used to find overlapping triangles, in cells per side.
+        private const int MaxGrid = 256;
 
         public struct Result
         {
@@ -36,34 +40,25 @@ namespace VesselPainter.Paint
 
             int[] islandOfTriangle = FindIslands(triangles, out result.Islands);
 
-            var members = new List<int>[result.Islands];
-            for (int i = 0; i < members.Length; i++)
-            {
-                members[i] = new List<int>();
-            }
-            for (int t = 0; t < triCount; t++)
-            {
-                members[islandOfTriangle[t]].Add(t);
-            }
-
             var min = new Vector2[result.Islands];
             var max = new Vector2[result.Islands];
             for (int i = 0; i < result.Islands; i++)
             {
                 min[i] = new Vector2(float.MaxValue, float.MaxValue);
                 max[i] = new Vector2(float.MinValue, float.MinValue);
-                foreach (int t in members[i])
+            }
+            for (int t = 0; t < triCount; t++)
+            {
+                int island = islandOfTriangle[t];
+                for (int c = 0; c < 3; c++)
                 {
-                    for (int c = 0; c < 3; c++)
-                    {
-                        Vector2 p = uv0[triangles[t * 3 + c]];
-                        min[i] = Vector2.Min(min[i], p);
-                        max[i] = Vector2.Max(max[i], p);
-                    }
+                    Vector2 p = uv0[triangles[t * 3 + c]];
+                    min[island] = Vector2.Min(min[island], p);
+                    max[island] = Vector2.Max(max[island], p);
                 }
             }
 
-            result.Overlapping = AnyOverlap(uv0, triangles, members, min, max);
+            result.Overlapping = AnyOverlap(uv0, triangles, islandOfTriangle, min, max);
             result.OutOfRange = false;
             for (int i = 0; i < result.Islands; i++)
             {
@@ -124,7 +119,7 @@ namespace VesselPainter.Paint
                 parent[i] = i;
             }
 
-            var edgeOwner = new Dictionary<long, int>();
+            var edgeOwner = new Dictionary<long, int>(triangles.Length, EdgeKeyComparer.Instance);
             for (int t = 0; t < triCount; t++)
             {
                 for (int e = 0; e < 3; e++)
@@ -159,34 +154,139 @@ namespace VesselPainter.Paint
             return ids;
         }
 
-        private static bool AnyOverlap(Vector2[] uv, int[] triangles, List<int>[] members, Vector2[] min, Vector2[] max)
+        // True when triangles of two different islands overlap in UV0. Only triangles whose bounding boxes share a cell of
+        // a grid over the UV area are compared, and only when their boxes overlap, so the cost grows with the number of
+        // triangles instead of with the product of island sizes. Degenerate triangles cover no texels and are ignored.
+        private static bool AnyOverlap(Vector2[] uv, int[] triangles, int[] islandOfTriangle, Vector2[] islandMin, Vector2[] islandMax)
         {
-            for (int i = 0; i < members.Length; i++)
+            // Without two island boxes that overlap, no triangles can.
+            if (!AnyBoxesOverlap(islandMin, islandMax))
             {
-                for (int j = i + 1; j < members.Length; j++)
-                {
-                    // Cheap test first: bounding boxes must overlap.
-                    if (max[i].x <= min[j].x + Epsilon || max[j].x <= min[i].x + Epsilon
-                        || max[i].y <= min[j].y + Epsilon || max[j].y <= min[i].y + Epsilon)
-                    {
-                        continue;
-                    }
+                return false;
+            }
 
-                    foreach (int a in members[i])
+            int triCount = triangles.Length / 3;
+            var triMin = new Vector2[triCount];
+            var triMax = new Vector2[triCount];
+            var usable = new bool[triCount];
+            Vector2 areaMin = new Vector2(float.MaxValue, float.MaxValue);
+            Vector2 areaMax = new Vector2(float.MinValue, float.MinValue);
+            for (int t = 0; t < triCount; t++)
+            {
+                Vector2 a = uv[triangles[t * 3]];
+                Vector2 b = uv[triangles[t * 3 + 1]];
+                Vector2 c = uv[triangles[t * 3 + 2]];
+                triMin[t] = Vector2.Min(a, Vector2.Min(b, c));
+                triMax[t] = Vector2.Max(a, Vector2.Max(b, c));
+                usable[t] = Area(a, b, c) >= Epsilon;
+                if (usable[t])
+                {
+                    areaMin = Vector2.Min(areaMin, triMin[t]);
+                    areaMax = Vector2.Max(areaMax, triMax[t]);
+                }
+            }
+
+            // About two triangles per cell on average, within limits.
+            int grid = Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(triCount * 0.5f)), 1, MaxGrid);
+            Vector2 extent = Vector2.Max(areaMax - areaMin, new Vector2(Epsilon, Epsilon));
+            float cellsX = grid / extent.x;
+            float cellsY = grid / extent.y;
+
+            var cells = new List<int>[grid * grid];
+            for (int t = 0; t < triCount; t++)
+            {
+                if (!usable[t])
+                {
+                    continue;
+                }
+
+                int x0 = Cell(triMin[t].x - areaMin.x, cellsX, grid);
+                int x1 = Cell(triMax[t].x - areaMin.x, cellsX, grid);
+                int y0 = Cell(triMin[t].y - areaMin.y, cellsY, grid);
+                int y1 = Cell(triMax[t].y - areaMin.y, cellsY, grid);
+                for (int y = y0; y <= y1; y++)
+                {
+                    for (int x = x0; x <= x1; x++)
                     {
-                        foreach (int b in members[j])
+                        int cell = y * grid + x;
+                        List<int> list = cells[cell];
+                        if (list == null)
                         {
-                            if (TrianglesOverlap(uv, triangles, a, b))
+                            list = new List<int>();
+                            cells[cell] = list;
+                        }
+
+                        // Compare with the triangles already in this cell. A pair that shares several cells is tested
+                        // only in the first cell of its common area (the cell of the larger of the two box minimums).
+                        for (int k = 0; k < list.Count; k++)
+                        {
+                            int other = list[k];
+                            if (islandOfTriangle[other] == islandOfTriangle[t] || !BoxesOverlap(triMin[t], triMax[t], triMin[other], triMax[other]))
+                            {
+                                continue;
+                            }
+
+                            int firstX = Cell(Mathf.Max(triMin[t].x, triMin[other].x) - areaMin.x, cellsX, grid);
+                            int firstY = Cell(Mathf.Max(triMin[t].y, triMin[other].y) - areaMin.y, cellsY, grid);
+                            if (firstX != x || firstY != y)
+                            {
+                                continue;
+                            }
+
+                            if (TrianglesOverlap(uv, triangles, t, other))
                             {
                                 return true;
                             }
                         }
+                        list.Add(t);
                     }
                 }
             }
             return false;
         }
 
+        private static bool AnyBoxesOverlap(Vector2[] min, Vector2[] max)
+        {
+            // Sweep along x: sort the boxes by their left edge and compare each with the boxes still open.
+            int count = min.Length;
+            var order = new int[count];
+            for (int i = 0; i < count; i++)
+            {
+                order[i] = i;
+            }
+            System.Array.Sort(order, (a, b) => min[a].x.CompareTo(min[b].x));
+
+            for (int i = 0; i < count; i++)
+            {
+                int a = order[i];
+                for (int j = i + 1; j < count; j++)
+                {
+                    int b = order[j];
+                    if (min[b].x >= max[a].x - Epsilon)
+                    {
+                        break; // this box and all after it start right of box a
+                    }
+                    if (BoxesOverlap(min[a], max[a], min[b], max[b]))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static bool BoxesOverlap(Vector2 minA, Vector2 maxA, Vector2 minB, Vector2 maxB)
+        {
+            return maxA.x > minB.x + Epsilon && maxB.x > minA.x + Epsilon && maxA.y > minB.y + Epsilon && maxB.y > minA.y + Epsilon;
+        }
+
+        private static int Cell(float offset, float cellsPerUnit, int grid)
+        {
+            return Mathf.Clamp((int)(offset * cellsPerUnit), 0, grid - 1);
+        }
+
+        // Separating axis test on two UV triangles, without allocations: they overlap unless an edge normal of either
+        // triangle separates them. Both triangles are known to have area.
         private static bool TrianglesOverlap(Vector2[] uv, int[] triangles, int a, int b)
         {
             Vector2 a0 = uv[triangles[a * 3]];
@@ -196,49 +296,32 @@ namespace VesselPainter.Paint
             Vector2 b1 = uv[triangles[b * 3 + 1]];
             Vector2 b2 = uv[triangles[b * 3 + 2]];
 
-            if (Area(a0, a1, a2) < Epsilon || Area(b0, b1, b2) < Epsilon)
-            {
-                return false; // degenerate in UV space: nothing visible to overlap
-            }
-
-            // Separating axis test: the triangles overlap unless some edge normal separates them.
-            Vector2[] pa = { a0, a1, a2 };
-            Vector2[] pb = { b0, b1, b2 };
-            return !Separated(pa, pb) && !Separated(pb, pa);
+            return !Separates(a0, a1, a0, a1, a2, b0, b1, b2) && !Separates(a1, a2, a0, a1, a2, b0, b1, b2)
+                && !Separates(a2, a0, a0, a1, a2, b0, b1, b2) && !Separates(b0, b1, b0, b1, b2, a0, a1, a2)
+                && !Separates(b1, b2, b0, b1, b2, a0, a1, a2) && !Separates(b2, b0, b0, b1, b2, a0, a1, a2);
         }
 
-        // True when an edge of 'owner' has a separating axis from 'other'.
-        private static bool Separated(Vector2[] owner, Vector2[] other)
+        // True when the normal of the edge from e0 to e1 (of triangle o) separates triangle o from triangle p.
+        private static bool Separates(Vector2 e0, Vector2 e1, Vector2 o0, Vector2 o1, Vector2 o2, Vector2 p0, Vector2 p1, Vector2 p2)
         {
-            for (int e = 0; e < 3; e++)
+            float ax = e0.y - e1.y;
+            float ay = e1.x - e0.x;
+            if (ax * ax + ay * ay < Epsilon * Epsilon)
             {
-                Vector2 edge = owner[(e + 1) % 3] - owner[e];
-                Vector2 axis = new Vector2(-edge.y, edge.x);
-                if (axis.sqrMagnitude < Epsilon * Epsilon)
-                {
-                    continue;
-                }
-
-                float minOwner, maxOwner, minOther, maxOther;
-                Project(owner, axis, out minOwner, out maxOwner);
-                Project(other, axis, out minOther, out maxOther);
-                if (maxOwner <= minOther + Epsilon || maxOther <= minOwner + Epsilon)
-                {
-                    return true;
-                }
+                return false;
             }
-            return false;
-        }
 
-        private static void Project(Vector2[] points, Vector2 axis, out float min, out float max)
-        {
-            min = max = Vector2.Dot(points[0], axis);
-            for (int i = 1; i < points.Length; i++)
-            {
-                float d = Vector2.Dot(points[i], axis);
-                min = Mathf.Min(min, d);
-                max = Mathf.Max(max, d);
-            }
+            float o0d = o0.x * ax + o0.y * ay;
+            float o1d = o1.x * ax + o1.y * ay;
+            float o2d = o2.x * ax + o2.y * ay;
+            float p0d = p0.x * ax + p0.y * ay;
+            float p1d = p1.x * ax + p1.y * ay;
+            float p2d = p2.x * ax + p2.y * ay;
+            float minO = Mathf.Min(o0d, Mathf.Min(o1d, o2d));
+            float maxO = Mathf.Max(o0d, Mathf.Max(o1d, o2d));
+            float minP = Mathf.Min(p0d, Mathf.Min(p1d, p2d));
+            float maxP = Mathf.Max(p0d, Mathf.Max(p1d, p2d));
+            return maxO <= minP + Epsilon || maxP <= minO + Epsilon;
         }
 
         private static float Area(Vector2 a, Vector2 b, Vector2 c)
@@ -246,20 +329,58 @@ namespace VesselPainter.Paint
             return Mathf.Abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) * 0.5f;
         }
 
-        // Shelf packing into the unit square. Shrinks all islands by the same factor until they fit.
+        // Shelf packing into the unit square, with all islands scaled by the same factor, as large as fits: the islands
+        // cannot be larger in total than the square, so the search starts there, shrinks until a layout fits, then
+        // narrows down between the last size that did not fit and the first that did. Only tested layouts are used.
         private static bool Pack(Vector2[] size, int[] order, out Vector2[] place, out float scale)
         {
             place = new Vector2[size.Length];
-            scale = 1f;
+
+            float area = 0f;
+            foreach (Vector2 s in size)
+            {
+                area += s.x * s.y;
+            }
+
+            float tooBig = float.NaN;
+            scale = Mathf.Min(1f, area > 0f ? 1f / Mathf.Sqrt(area) : 1f);
+            bool fits = false;
             for (int step = 0; step < MaxShrinkSteps; step++)
             {
                 if (TryShelf(size, order, scale, place))
                 {
-                    return true;
+                    fits = true;
+                    break;
                 }
+                tooBig = scale;
                 scale *= ShrinkFactor;
             }
-            return false;
+            if (!fits)
+            {
+                return false;
+            }
+            if (float.IsNaN(tooBig))
+            {
+                return true; // fits at the largest possible size
+            }
+
+            float good = scale;
+            var trial = new Vector2[size.Length];
+            for (int i = 0; i < RefineSteps; i++)
+            {
+                float middle = (good + tooBig) * 0.5f;
+                if (TryShelf(size, order, middle, trial))
+                {
+                    good = middle;
+                    System.Array.Copy(trial, place, place.Length);
+                }
+                else
+                {
+                    tooBig = middle;
+                }
+            }
+            scale = good;
+            return true;
         }
 
         private static bool TryShelf(Vector2[] size, int[] order, float scale, Vector2[] place)
@@ -290,6 +411,25 @@ namespace VesselPainter.Paint
                 rowHeight = Mathf.Max(rowHeight, h);
             }
             return true;
+        }
+
+        // Hash for edge keys. The default hash of a long is its low half XOR its high half; the two vertex indices of an
+        // edge are usually close together, so that leaves very few distinct hashes and the dictionary degrades to a list
+        // (half a second for a mesh of 13,000 triangles). Multiplying by a large odd constant spreads the keys out.
+        private sealed class EdgeKeyComparer : IEqualityComparer<long>
+        {
+            public static readonly EdgeKeyComparer Instance = new EdgeKeyComparer();
+
+            public bool Equals(long a, long b)
+            {
+                return a == b;
+            }
+
+            public int GetHashCode(long key)
+            {
+                ulong mixed = (ulong)key * 0x9E3779B97F4A7C15UL;
+                return (int)(mixed >> 32);
+            }
         }
 
         private static long EdgeKey(int a, int b)
