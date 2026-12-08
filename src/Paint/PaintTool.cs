@@ -23,6 +23,11 @@ namespace VesselPainter.Paint
         private const float LayerBarTop = 170f;
         private const float LayerBarRightMargin = 20f;
 
+        // While paint mode is on, KSP's own part picking and gizmo tools are locked, so clicks on the vessel
+        // paint or start a line instead of picking up the part.
+        private const string PaintLockId = "VesselPainter.paintMode";
+        private const ControlTypes PaintLocks = ControlTypes.EDITOR_PAD_PICK_PLACE | ControlTypes.EDITOR_GIZMO_TOOLS;
+
         private readonly Color[] palette =
         {
             new Color(0.85f, 0.15f, 0.15f),
@@ -58,6 +63,7 @@ namespace VesselPainter.Paint
                 paintMode = !paintMode;
                 CancelLine();
                 EndStroke();
+                SetPaintLock(paintMode);
                 Log.UserInfo("paint mode " + (paintMode ? "on" : "off"));
             }
 
@@ -358,8 +364,21 @@ namespace VesselPainter.Paint
             return overlay;
         }
 
+        private static void SetPaintLock(bool locked)
+        {
+            if (locked)
+            {
+                InputLockManager.SetControlLock(PaintLocks, PaintLockId);
+            }
+            else
+            {
+                InputLockManager.RemoveControlLock(PaintLockId);
+            }
+        }
+
         private void OnDestroy()
         {
+            SetPaintLock(false);
             foreach (PaintOverlay overlay in overlays.Values)
             {
                 if (overlay != null)
