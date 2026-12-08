@@ -37,7 +37,8 @@ namespace VesselPainter.Paint
             GameEvents.onVesselLoaded.Remove(OnVesselLoaded);
         }
 
-        private static void OnRollout(ShipConstruct ship)
+        // Not static: GameEvents.Add needs an instance method, a static one throws a NullReferenceException.
+        private void OnRollout(ShipConstruct ship)
         {
             rolloutKeys.Clear();
             rolloutCraftId = ship.persistentId;
