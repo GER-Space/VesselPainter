@@ -18,7 +18,7 @@ Paint is drawn as a transparent overlay on a copy of each part's mesh, so the or
 - `[` and `]` make the brush smaller or larger
 - Left mouse paints while paint mode is on, except over the colour window and the layer bar
 
-The paint position comes from the part's visible mesh, not from its collider, because KSP colliders are separate simplified objects. This needs the mesh to be readable on the CPU. The log says so when a mesh is not. Painting also needs the shader bundle rebuilt from the current `Shaders/PaintOverlay.shader`, since the shader now reads vertex colours.
+The paint position comes from the part's visible mesh, not from its collider, because KSP colliders are separate simplified objects. This needs the mesh to be readable on the CPU. The log says so when a mesh is not. Painting also needs the shader bundle rebuilt from the current `Shaders/PaintMask.shader`, which reads the paint mask from UV1.
 
 The colour window is in `src/UI/ColorPickerWindow.cs`. It follows the layout of the colour picker in Kerbal Konstructs, but it is its own code, so VesselPainter does not need Kerbal Konstructs.
 
@@ -26,13 +26,13 @@ Part selection is still active, so clicks can also select parts while painting. 
 
 ## Shader bundle
 
-`Shaders/PaintOverlay.shader` has to be built into `GameData/VesselPainter/Shaders/vesselpainter.bundle` in the Unity editor, using the same Unity version as KSP (2019.4 for KSP 1.12).
+`Shaders/PaintMask.shader` has to be built into `GameData/VesselPainter/Shaders/vesselpainter.bundle` in the Unity editor, using the same Unity version as KSP (2019.4 for KSP 1.12).
 
-1. Copy `Shaders/PaintOverlay.shader` and `Unity/Editor/VesselPainterBundleBuilder.cs` into the Assets folder of a Unity 2019.4 project.
+1. Copy `Shaders/PaintMask.shader` and `Unity/Editor/VesselPainterBundleBuilder.cs` into the Assets folder of a Unity 2019.4 project.
 2. Select the shader in the Project window.
 3. Choose `Assets > VesselPainter > Build Shader Bundle`. The first time, pick the KSP folder.
 
-The bundle must contain the shader `Hidden/VesselPainter/PaintOverlay`, which the code loads.
+The bundle must contain the shader `Hidden/VesselPainter/PaintMask`, which the code loads.
 
 ## Building
 

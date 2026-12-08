@@ -20,6 +20,7 @@ namespace VesselPainter.Paint
             public Vector2[] Uv;     // one per vertex
             public int Islands;
             public bool Overlapping; // UV0 had overlapping islands
+            public bool OutOfRange;  // UV0 had islands outside the unit square
             public bool Packed;      // islands were moved into a new layout
             public float Scale;      // size factor applied to all islands
         }
@@ -63,7 +64,18 @@ namespace VesselPainter.Paint
             }
 
             result.Overlapping = AnyOverlap(uv0, triangles, members, min, max);
-            if (!result.Overlapping)
+            result.OutOfRange = false;
+            for (int i = 0; i < result.Islands; i++)
+            {
+                if (min[i].x < -Epsilon || min[i].y < -Epsilon || max[i].x > 1f + Epsilon || max[i].y > 1f + Epsilon)
+                {
+                    result.OutOfRange = true;
+                    break;
+                }
+            }
+
+            // The mask needs every island inside the unit square, so repack when a part is tiled outside it too.
+            if (!result.Overlapping && !result.OutOfRange)
             {
                 return result;
             }

@@ -2,11 +2,11 @@ using UnityEngine;
 
 namespace VesselPainter.Paint
 {
-    // Loads the overlay shader from the AssetBundle shipped in GameData. The bundle is built in the Unity
-    // editor by Unity/Editor/VesselPainterBundleBuilder.cs from Shaders/PaintOverlay.shader.
+    // Loads the paint shader from the AssetBundle shipped in GameData. The bundle is built in the Unity
+    // editor by Unity/Editor/VesselPainterBundleBuilder.cs from the Shaders folder.
     public static class OverlayShader
     {
-        public const string ShaderName = "Hidden/VesselPainter/PaintOverlay";
+        public const string ShaderName = "Hidden/VesselPainter/PaintMask";
         public const string BundleRelativePath = "GameData/VesselPainter/Shaders/vesselpainter.bundle";
 
         private static Shader cached;

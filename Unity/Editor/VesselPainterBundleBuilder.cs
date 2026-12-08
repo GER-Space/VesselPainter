@@ -4,7 +4,7 @@ using UnityEngine;
 
 // Builds the VesselPainter overlay shader into an AssetBundle and copies it into a KSP install.
 //
-// Setup: put Shaders/PaintOverlay.shader and this file into a Unity project's Assets folder, in the Unity
+// Setup: put Shaders/PaintMask.shader and this file into a Unity project's Assets folder, in the Unity
 // version that KSP uses (KSP 1.12 is Unity 2019.4). Then select the shader in the Project window and choose
 // Assets > VesselPainter > Build Shader Bundle. The first time it asks for the KSP folder.
 //
@@ -43,7 +43,7 @@ public static class VesselPainterBundleBuilder
         string[] shaderPaths = GetSelectedShaderPaths();
         if (shaderPaths.Length == 0)
         {
-            EditorUtility.DisplayDialog("VesselPainter", "Select PaintOverlay.shader (or its folder) in the Project window first.", "OK");
+            EditorUtility.DisplayDialog("VesselPainter", "Select PaintMask.shader (or its folder) in the Project window first.", "OK");
             return;
         }
 
