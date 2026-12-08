@@ -26,8 +26,6 @@ namespace VesselPainter.Paint
         // Line mode samples the screen between the two clicks this many pixels apart.
         private const float LineSampleSpacing = 4f;
         private const int MaxLineSamples = 400;
-        // Drag strokes paint a dab every DabSpacing x radius along the surface, whatever the frame rate.
-        private const float DabSpacing = 0.25f;
         // Spacing of the dots in the line preview, in pixels.
         private const float LinePreviewSpacing = 6f;
 
@@ -63,8 +61,7 @@ namespace VesselPainter.Paint
         private bool loggedStroke;
         private int strokeSamples;
         private int strokeHits;
-        private bool dabHasLast;
-        private Vector3 dabLast;
+        private readonly HashSet<PaintOverlay> strokeOverlays = new HashSet<PaintOverlay>();
 
         // Line mode: start point of a line waiting for its end.
         private bool lineStartSet;
@@ -265,7 +262,7 @@ namespace VesselPainter.Paint
 
             if (strokeActive)
             {
-                PaintDrag(strokeLastScreen, mouse);
+                PaintScreenLine(strokeLastScreen, mouse, Strength, true);
             }
             else
             {
@@ -279,10 +276,9 @@ namespace VesselPainter.Paint
                 PaintOverlay overlay = GetOrCreateOverlay(renderer);
                 if (overlay != null)
                 {
-                    overlay.PaintPath(new[] { point }, layer, radius, Strength * DabStrengthFactor, true);
+                    overlay.PaintPath(new[] { point }, layer, radius, Strength, true);
+                    strokeOverlays.Add(overlay);
                 }
-                dabHasLast = true;
-                dabLast = point;
 
                 if (!loggedStroke)
                 {
@@ -299,66 +295,6 @@ namespace VesselPainter.Paint
             strokeLastScreen = mouse;
         }
 
-        // Each dab applies Strength * DabStrengthFactor. Dabs are DabSpacing x radius apart, so a texel under the brush
-        // gets about 2 / DabSpacing dabs, which adds up to the same colour as one full application.
-        private const float DabStrengthFactor = DabSpacing / 2f;
-
-        // Paints dabs along the surface between two screen points. Dabs are placed by distance on the part, not by
-        // frame, so the stroke looks the same at any frame rate.
-        private void PaintDrag(Vector2 from, Vector2 to)
-        {
-            float length = Vector2.Distance(from, to);
-            int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSampleSpacing), 1, MaxLineSamples);
-            float spacing = radius * DabSpacing;
-
-            Part fallback = null;
-            if (EditorCamera.Instance != null && EditorCamera.Instance.cam != null)
-            {
-                fallback = PartAtRay(EditorCamera.Instance.cam.ScreenPointToRay(from));
-                if (fallback == null)
-                {
-                    fallback = PartAtRay(EditorCamera.Instance.cam.ScreenPointToRay(to));
-                }
-            }
-
-            var dabsByRenderer = new Dictionary<MeshRenderer, List<Vector3>>();
-            for (int i = 0; i <= steps; i++)
-            {
-                MeshRenderer renderer;
-                Vector3 point;
-                strokeSamples++;
-                if (!TryPickAtScreen(Vector2.Lerp(from, to, (float)i / steps), out renderer, out point, fallback))
-                {
-                    continue;
-                }
-                strokeHits++;
-
-                if (dabHasLast && Vector3.Distance(point, dabLast) < spacing)
-                {
-                    continue;
-                }
-                dabHasLast = true;
-                dabLast = point;
-
-                List<Vector3> dabs;
-                if (!dabsByRenderer.TryGetValue(renderer, out dabs))
-                {
-                    dabs = new List<Vector3>();
-                    dabsByRenderer[renderer] = dabs;
-                }
-                dabs.Add(point);
-            }
-
-            foreach (KeyValuePair<MeshRenderer, List<Vector3>> pair in dabsByRenderer)
-            {
-                PaintOverlay overlay = GetOrCreateOverlay(pair.Key);
-                if (overlay != null)
-                {
-                    overlay.PaintPath(pair.Value.ToArray(), layer, radius, Strength * DabStrengthFactor, true);
-                }
-            }
-        }
-
         private void EndStroke()
         {
             if (strokeActive && strokeSamples > 0)
@@ -369,7 +305,14 @@ namespace VesselPainter.Paint
             loggedStroke = false;
             strokeSamples = 0;
             strokeHits = 0;
-            dabHasLast = false;
+            foreach (PaintOverlay overlay in strokeOverlays)
+            {
+                if (overlay != null)
+                {
+                    overlay.ClearStrokeCover();
+                }
+            }
+            strokeOverlays.Clear();
         }
 
         // Line mode: the first click sets the start, the second click paints the line.
@@ -392,7 +335,7 @@ namespace VesselPainter.Paint
 
             strokeSamples = 0;
             strokeHits = 0;
-            PaintScreenLine(EditorCamera.Instance.cam.WorldToScreenPoint(lineStart), Input.mousePosition, Strength);
+            PaintScreenLine(EditorCamera.Instance.cam.WorldToScreenPoint(lineStart), Input.mousePosition, Strength, false);
             Log.UserInfo("line summary: " + strokeSamples + " samples, " + strokeHits + " hit the model");
             strokeSamples = 0;
             strokeHits = 0;
@@ -400,7 +343,7 @@ namespace VesselPainter.Paint
         }
 
         // Paints along the screen between two points, so the line follows the surfaces it passes over, across parts.
-        private void PaintScreenLine(Vector2 from, Vector2 to, float strength)
+        private void PaintScreenLine(Vector2 from, Vector2 to, float strength, bool stroke)
         {
             float length = Vector2.Distance(from, to);
             int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSampleSpacing), 1, MaxLineSamples);
@@ -441,7 +384,11 @@ namespace VesselPainter.Paint
                 PaintOverlay overlay = GetOrCreateOverlay(pair.Key);
                 if (overlay != null)
                 {
-                    overlay.PaintPath(pair.Value.ToArray(), layer, radius, strength);
+                    overlay.PaintPath(pair.Value.ToArray(), layer, radius, strength, stroke);
+                    if (stroke)
+                    {
+                        strokeOverlays.Add(overlay);
+                    }
                 }
             }
         }

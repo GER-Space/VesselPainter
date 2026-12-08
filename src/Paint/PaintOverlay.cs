@@ -28,6 +28,9 @@ namespace VesselPainter.Paint
         private readonly Vector2[] uv1;
         private readonly int[] triangles;
 
+        // Strongest weight each texel has received during the current stroke. Cleared when the stroke ends.
+        private float[] strokeCover;
+
         public PaintOverlay(MeshRenderer source, Shader shader, Color[] palette)
         {
             Source = source;
@@ -109,13 +112,19 @@ namespace VesselPainter.Paint
         // A texel takes its weight from the nearest point, so overlapping stamps do not build up extra paint.
         // The brush is measured on the 3D surface, so its size is the same on every part, whatever the UV scale.
         // Only texels inside a triangle's UV area are painted, so paint never bleeds into another island.
-        // accumulate: every point paints by its own falloff, so a dense path builds up evenly (drag strokes).
-        // Otherwise a texel takes its weight from the nearest point and is painted once per call (line).
-        public void PaintPath(Vector3[] worldPoints, int channel, float worldRadius, float strength, bool accumulate = false)
+        // stroke: a drag stroke. A texel is raised only to the strongest value it has during the stroke, so frames that
+        // overlap do not add paint on top of each other, and the stroke is painted at the cursor straight away.
+        // Otherwise (line): each texel takes its weight from the nearest point in one call.
+        public void PaintPath(Vector3[] worldPoints, int channel, float worldRadius, float strength, bool stroke = false)
         {
             if (channel < 0 || channel > 3 || strength <= 0f || worldRadius <= 0f || worldPoints.Length == 0)
             {
                 return;
+            }
+
+            if (stroke && strokeCover == null)
+            {
+                strokeCover = new float[MaskSize * MaskSize];
             }
 
             Transform transform = Source.transform;
@@ -145,7 +154,7 @@ namespace VesselPainter.Paint
                     continue;
                 }
 
-                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, radiusSquared, strength, target, accumulate))
+                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, radiusSquared, strength, target, stroke))
                 {
                     changed = true;
                 }
@@ -155,6 +164,15 @@ namespace VesselPainter.Paint
             {
                 mask.SetPixels32(texels);
                 mask.Apply(false);
+            }
+        }
+
+        // Called when a drag stroke ends, so the next stroke starts from nothing.
+        public void ClearStrokeCover()
+        {
+            if (strokeCover != null)
+            {
+                System.Array.Clear(strokeCover, 0, strokeCover.Length);
             }
         }
 
@@ -180,7 +198,7 @@ namespace VesselPainter.Paint
 
         // Paints the texels of one triangle that lie inside its UV area and inside the brush.
         private bool PaintTriangle(Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc,
-            Vector3[] centers, float radiusSquared, float strength, Color target, bool accumulate)
+            Vector3[] centers, float radiusSquared, float strength, Color target, bool stroke)
         {
             float denom = (ub.x - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (ub.y - ua.y);
             if (Mathf.Abs(denom) < 1e-12f)
@@ -219,26 +237,6 @@ namespace VesselPainter.Paint
                     // Where this texel sits on the part, to measure the brush in metres.
                     Vector3 position = a * l0 + b * l1 + c * l2;
 
-                    if (accumulate)
-                    {
-                        int index = y * MaskSize + x;
-                        bool reached = false;
-                        for (int i = 0; i < centers.Length; i++)
-                        {
-                            float d = (position - centers[i]).sqrMagnitude;
-                            if (d < radiusSquared)
-                            {
-                                texels[index] = Blend(texels[index], target, strength * (1f - d / radiusSquared));
-                                reached = true;
-                            }
-                        }
-                        if (reached)
-                        {
-                            changed = true;
-                        }
-                        continue;
-                    }
-
                     float nearest = float.MaxValue;
                     for (int i = 0; i < centers.Length; i++)
                     {
@@ -253,8 +251,21 @@ namespace VesselPainter.Paint
                         continue;
                     }
 
-                    float falloff = 1f - nearest / radiusSquared;
                     int index = y * MaskSize + x;
+                    float falloff = 1f - nearest / radiusSquared;
+                    if (stroke)
+                    {
+                        // Only the increase over what this stroke already gave this texel.
+                        float reached = strength * falloff;
+                        if (reached > strokeCover[index])
+                        {
+                            texels[index] = Blend(texels[index], target, reached - strokeCover[index]);
+                            strokeCover[index] = reached;
+                            changed = true;
+                        }
+                        continue;
+                    }
+
                     texels[index] = Blend(texels[index], target, strength * falloff);
                     changed = true;
                 }
