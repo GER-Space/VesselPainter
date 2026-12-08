@@ -206,8 +206,12 @@ namespace VesselPainter.Paint
         //               use the alpha of _MainTex for transparency give no gloss.
         // Everything is reset first, so a material without these (or a variant that drops them) gives a flat surface
         // without specular.
+        // Materials whose surface settings were already written to the log (see LogSurface).
+        private static readonly HashSet<string> loggedSurfaces = new HashSet<string>();
+
         private static void CopySurface(Material from, Material to)
         {
+            LogSurface(from);
             to.SetTexture("_BumpMap", FlatNormal());
             to.SetTextureScale("_BumpMap", Vector2.one);
             to.SetTextureOffset("_BumpMap", Vector2.zero);
@@ -454,6 +458,67 @@ namespace VesselPainter.Paint
             mask.Apply(false);
             Dirty = true;
             return true;
+        }
+
+        // Writes once per material what the paint takes from it, to find out why paint on a part is lit differently
+        // from the part itself: shader, normal map and gloss textures with format, size and tiling, specular values.
+        private static void LogSurface(Material from)
+        {
+            if (from == null)
+            {
+                return;
+            }
+
+            string shaderName = from.shader != null ? from.shader.name : "(no shader)";
+            if (!loggedSurfaces.Add(from.name + "|" + shaderName))
+            {
+                return;
+            }
+
+            var text = new System.Text.StringBuilder();
+            text.Append("surface: material ").Append(from.name).Append(", shader ").Append(shaderName);
+            foreach (string property in new[] { "_MainTex", "_BumpMap", "_SpecMap", "_Emissive" })
+            {
+                if (!from.HasProperty(property))
+                {
+                    continue;
+                }
+
+                Texture texture = from.GetTexture(property);
+                text.Append("; ").Append(property).Append(' ');
+                if (texture == null)
+                {
+                    text.Append("none");
+                    continue;
+                }
+
+                Texture2D texture2D = texture as Texture2D;
+                text.Append(texture.name).Append(' ').Append(texture.width).Append('x').Append(texture.height);
+                if (texture2D != null)
+                {
+                    text.Append(' ').Append(texture2D.format);
+                }
+                text.Append(" tiling ").Append(from.GetTextureScale(property)).Append(" offset ").Append(from.GetTextureOffset(property));
+            }
+            foreach (string property in new[] { "_Color", "_SpecColor", "_SpecTint", "_Shininess", "_Opacity", "_RimFalloff" })
+            {
+                if (!from.HasProperty(property))
+                {
+                    continue;
+                }
+
+                text.Append("; ").Append(property).Append(' ');
+                if (property == "_Shininess" || property == "_Opacity" || property == "_RimFalloff")
+                {
+                    text.Append(from.GetFloat(property));
+                }
+                else
+                {
+                    text.Append(from.GetColor(property));
+                }
+            }
+            text.Append("; keywords ").Append(string.Join(" ", from.shaderKeywords));
+            Log.UserInfo(text.ToString());
         }
 
         // From the mesh's own space to the space the selection is tested in (world, or mapped back for a mirror copy).
