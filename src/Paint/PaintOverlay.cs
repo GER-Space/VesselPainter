@@ -122,6 +122,13 @@ namespace VesselPainter.Paint
             vertices = layout.Vertices;
             mesh.SetUVs(1, uv1);
 
+            // The shader lights the paint with a normal in tangent space, which needs tangents. Models without a normal map
+            // are sometimes exported without them; work them out on this copy (the part's own mesh is not changed).
+            if (mesh.tangents.Length != mesh.vertexCount && mesh.normals.Length == mesh.vertexCount && mesh.uv.Length == mesh.vertexCount)
+            {
+                mesh.RecalculateTangents();
+            }
+
             mask = new Texture2D(MaskSize, MaskSize, TextureFormat.RGBA32, false, true)
             {
                 name = "VesselPainterMask",
@@ -175,8 +182,10 @@ namespace VesselPainter.Paint
             }
         }
 
-        // A normal map that leaves the surface flat. KSP's normal maps are read from green and alpha (DXT5nm) on desktop,
-        // others from red and green; this one is flat both ways.
+        // A normal map that leaves the surface flat. Unity 2019's UnpackNormal reads x as red times alpha (so it handles
+        // both plain RG normal maps and DXT5nm, where x is in alpha and red is 1) and y from green. Flat needs both at 0.5:
+        // red 0.5 with alpha 1. An alpha of 0.5 gave x = 0.25, which tilted every normal sideways and made parts without a
+        // normal map (such as nose cones) look dented.
         private static Texture2D flatNormal;
 
         private static Texture2D FlatNormal()
@@ -184,7 +193,7 @@ namespace VesselPainter.Paint
             if (flatNormal == null)
             {
                 flatNormal = new Texture2D(1, 1, TextureFormat.RGBA32, false, true) { name = "VesselPainterFlatNormal" };
-                flatNormal.SetPixel(0, 0, new Color(0.5f, 0.5f, 1f, 0.5f));
+                flatNormal.SetPixel(0, 0, new Color(0.5f, 0.5f, 1f, 1f));
                 flatNormal.Apply(false);
             }
             return flatNormal;
