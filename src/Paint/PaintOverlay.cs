@@ -20,7 +20,9 @@ namespace VesselPainter.Paint
         public readonly MeshRenderer Source;
 
         private readonly GameObject overlayObject;
-        private readonly Material material;
+        // One material per submesh of the source mesh, so every submesh is drawn and each takes the normal map and
+        // specular settings of the source material it covers. All of them share the mask.
+        private readonly Material[] materials;
         private readonly Mesh mesh;
         private readonly Texture2D mask;
         private Color32[] texels;
@@ -42,7 +44,7 @@ namespace VesselPainter.Paint
         // The overlay's own object and material. KSP copies a part with Instantiate, which copies the overlay object
         // too; the copy still uses this material, which is how the copy is traced back to this overlay.
         public GameObject OverlayObject { get { return overlayObject; } }
-        public Material Material { get { return material; } }
+        public Material Material { get { return materials[0]; } }
 
         public PaintOverlay(MeshRenderer source, Shader shader, Color[] palette)
         {
@@ -84,15 +86,56 @@ namespace VesselPainter.Paint
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;
 
-            material = new Material(shader)
+            Material[] sourceMaterials = source.sharedMaterials;
+            materials = new Material[Mathf.Max(1, mesh.subMeshCount)];
+            for (int i = 0; i < materials.Length; i++)
             {
-                // Some KSP config code recolours parts by matching material names; keep this name unique.
-                name = ObjectName
-            };
-            material.SetTexture("_MaskTex", mask);
-            renderer.sharedMaterial = material;
+                materials[i] = new Material(shader)
+                {
+                    // Some KSP config code recolours parts by matching material names; keep this name unique.
+                    name = ObjectName
+                };
+                materials[i].SetTexture("_MaskTex", mask);
+                CopySurface(sourceMaterials != null && i < sourceMaterials.Length ? sourceMaterials[i] : null, materials[i]);
+            }
+            renderer.sharedMaterials = materials;
 
             SetPalette(palette);
+        }
+
+        // Takes the surface detail of the part's own material, so the paint follows its bumps and shine:
+        //   normal map: _BumpMap, with its tiling and offset (KSP/Bumped, KSP/Bumped Specular, Unity Standard, ...)
+        //   specular:   _SpecColor and _Shininess, with the gloss in the alpha of _MainTex (KSP/Specular,
+        //               KSP/Bumped Specular). Shaders that use that alpha for transparency give no gloss.
+        // A material without these keeps a flat surface without specular.
+        private static void CopySurface(Material from, Material to)
+        {
+            if (from == null)
+            {
+                return;
+            }
+
+            if (from.HasProperty("_BumpMap") && from.GetTexture("_BumpMap") != null)
+            {
+                to.SetTexture("_BumpMap", from.GetTexture("_BumpMap"));
+                to.SetTextureScale("_BumpMap", from.GetTextureScale("_BumpMap"));
+                to.SetTextureOffset("_BumpMap", from.GetTextureOffset("_BumpMap"));
+            }
+
+            string shaderName = from.shader != null ? from.shader.name : "";
+            bool alphaIsGloss = shaderName.Contains("Specular") && !shaderName.Contains("Alpha") && !shaderName.Contains("Transparent")
+                && !shaderName.Contains("Cutoff");
+            if (from.HasProperty("_SpecColor") && from.HasProperty("_Shininess"))
+            {
+                to.SetColor("_SpecColor", from.GetColor("_SpecColor"));
+                to.SetFloat("_Shininess", from.GetFloat("_Shininess"));
+                if (alphaIsGloss && from.HasProperty("_MainTex") && from.GetTexture("_MainTex") != null)
+                {
+                    to.SetTexture("_GlossTex", from.GetTexture("_MainTex"));
+                    to.SetTextureScale("_GlossTex", from.GetTextureScale("_MainTex"));
+                    to.SetTextureOffset("_GlossTex", from.GetTextureOffset("_MainTex"));
+                }
+            }
         }
 
         // Sends the current pixels and palette to the GPU again. Used after a restore, once the part is set up.
@@ -110,10 +153,13 @@ namespace VesselPainter.Paint
 
         public void SetPalette(Color[] palette)
         {
-            material.SetColor("_Color0", palette[0]);
-            material.SetColor("_Color1", palette[1]);
-            material.SetColor("_Color2", palette[2]);
-            material.SetColor("_Color3", palette[3]);
+            foreach (Material material in materials)
+            {
+                material.SetColor("_Color0", palette[0]);
+                material.SetColor("_Color1", palette[1]);
+                material.SetColor("_Color2", palette[2]);
+                material.SetColor("_Color3", palette[3]);
+            }
         }
 
         // Paints a straight stroke from one world point to another, with brush stamps along the way.
@@ -263,9 +309,12 @@ namespace VesselPainter.Paint
             {
                 Object.Destroy(overlayObject);
             }
-            if (material != null)
+            foreach (Material material in materials)
             {
-                Object.Destroy(material);
+                if (material != null)
+                {
+                    Object.Destroy(material);
+                }
             }
             if (mask != null)
             {

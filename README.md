@@ -36,7 +36,7 @@ Paint saved with an earlier version of the mod is not found and has to be painte
 
 The paint position comes from the part's visible mesh, not from its collider, because KSP colliders are separate simplified objects. This needs the mesh to be readable on the CPU. The log says so when a mesh is not. Painting also needs the shader bundle rebuilt from the current `Shaders/PaintMask.shader`, which reads the paint mask from UV1.
 
-The mod does not yet carry normal and specular maps over to the overlay, so the paint is shaded with flat lighting only.
+The paint takes the surface detail of the part's own material: its normal map (`_BumpMap`) and, for KSP's specular shaders, its specular colour, shininess and gloss (the alpha of `_MainTex`). Paint therefore shows the part's panel lines and shine. Parts whose material has neither are shaded flat, without specular. Each submesh of a mesh gets its own overlay material, matching the part's material for it.
 
 The colour window is in `src/UI/ColorPickerWindow.cs`. It follows the layout of the colour picker in Kerbal Konstructs, but it is its own code, so VesselPainter does not need Kerbal Konstructs.
 
