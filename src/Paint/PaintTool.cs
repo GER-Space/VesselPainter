@@ -69,8 +69,22 @@ namespace VesselPainter.Paint
 
         private void Start()
         {
+            PaintSettings.Load();
             GameEvents.onEditorLoad.Add(OnEditorLoad);
             RestoreFromCache();
+        }
+
+        // persistentId of the craft in the editor. It is kept in the craft file, so it is the same every time it loads.
+        private static bool TryCurrentCraft(out uint craftId)
+        {
+            craftId = 0;
+            if (EditorLogic.fetch == null || EditorLogic.fetch.ship == null)
+            {
+                return false;
+            }
+
+            craftId = EditorLogic.fetch.ship.persistentId;
+            return craftId != 0;
         }
 
         private void OnEditorLoad(ShipConstruct ship, CraftBrowserDialog.LoadType type)
@@ -515,8 +529,10 @@ namespace VesselPainter.Paint
 
             overlay = new PaintOverlay(target, shader, palette);
             Part part = FlightGlobals.GetPartUpwardsCached(target.gameObject);
-            if (part != null)
+            uint craftId;
+            if (part != null && TryCurrentCraft(out craftId))
             {
+                overlay.CraftId = craftId;
                 overlay.PartId = part.persistentId;
                 overlay.RendererPath = RendererPath(target, part);
                 PaintCache.TryLoadMask(overlay);
@@ -555,13 +571,20 @@ namespace VesselPainter.Paint
             if (any)
             {
                 PaintCache.SavePalette(palette);
+
+                uint craftId;
+                if (TryCurrentCraft(out craftId))
+                {
+                    PaintCache.Trim(craftId, PaintSettings.MaxCachedCrafts);
+                }
             }
         }
 
         // Loads the palette and the paint of every cached part that is in the ship.
         private void RestoreFromCache()
         {
-            if (EditorLogic.fetch == null || EditorLogic.fetch.ship == null)
+            uint craftId;
+            if (!TryCurrentCraft(out craftId))
             {
                 return;
             }
@@ -571,7 +594,8 @@ namespace VesselPainter.Paint
                 ApplyPalette();
             }
 
-            HashSet<uint> ids = PaintCache.CachedPartIds();
+            PaintCache.Touch(craftId);
+            HashSet<uint> ids = PaintCache.CachedPartIds(craftId);
             if (ids.Count == 0)
             {
                 return;
@@ -591,7 +615,7 @@ namespace VesselPainter.Paint
                         continue;
                     }
 
-                    if (PaintCache.HasMask(part.persistentId, RendererPath(renderer, part)))
+                    if (PaintCache.HasMask(craftId, part.persistentId, RendererPath(renderer, part)))
                     {
                         GetOrCreateOverlay(renderer);
                     }

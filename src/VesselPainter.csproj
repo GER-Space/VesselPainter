@@ -82,6 +82,8 @@
     <Compile Include="Paint\PaintTool.cs" />
     <Compile Include="Paint\MeshPicker.cs" />
     <Compile Include="Paint\UvLayout.cs" />
+    <Compile Include="Paint\PaintCache.cs" />
+    <Compile Include="PaintSettings.cs" />
     <Compile Include="UI\ColorPickerWindow.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

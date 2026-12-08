@@ -32,6 +32,7 @@ namespace VesselPainter.Paint
         private float[] strokeCover;
 
         // Where this overlay is kept in the paint cache: the part's persistentId and the renderer's path in the part.
+        public uint CraftId;
         public uint PartId;
         public string RendererPath;
 
