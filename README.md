@@ -16,7 +16,8 @@ The spray can button in the toolbar opens the Vessel Painter window and turns pa
 
 The window has:
 
-- **Tool** (icon buttons): Brush (drag to paint), Line (click the start, then the end), Eraser (drag to remove paint) and Clear part (click a part to remove all its paint). Select area, Area fill and Mirror mode are shown but not working yet. The icons are in `GameData/VesselPainter/Icons`.
+- **Tool** (icon buttons): Brush (drag to paint), Line (click the start, then the end), Eraser (drag to remove paint) and Clear part (click a part to remove all its paint). Select area and Area fill are shown but not working yet. The icons are in `GameData/VesselPainter/Icons`.
+- **Mirror mode**: painting, erasing and clearing a part also does the same on its symmetry counterparts. Radial copies get the paint at the same place on the part; mirror (SPH) copies get it mirrored, so the outer side of one wing matches the outer side of the other.
 - **Layers**: the four paint layers with their colours, drawn over a checkerboard so a colour's alpha (see-through paint) shows. Click a colour field to select the layer and change its colour in the colour window. Hidden while the eraser is selected.
 - **Brush**: size (1 cm to 2 m), strength and hardness. Hardness is the part of the brush painted at full strength (80 % by default); the rest fades out to the edge. The eraser has its own strength, 100 % by default. At 100 % strength one pass gives solid colour.
 - **Undo** (the last 10 strokes, lines and clears) and **Clear craft** (click twice to confirm).

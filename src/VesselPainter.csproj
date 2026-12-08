@@ -76,6 +76,10 @@
       <HintPath>$(KSPManaged)\UnityEngine.AnimationModule.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(KSPManaged)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="UnityEngine.UI">
       <HintPath>$(KSPManaged)\UnityEngine.UI.dll</HintPath>
       <Private>False</Private>

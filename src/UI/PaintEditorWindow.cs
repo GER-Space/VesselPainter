@@ -7,7 +7,8 @@ namespace VesselPainter.UI
     // The paint editor window (IMGUI, same style as the colour window). It is open while paint mode is on; the spray
     // can button in the toolbar and the window's close button turn both on and off.
     //
-    //   Tool         brush, line, eraser, clear part; area selection, area fill and mirror mode are placeholders
+    //   Tool         brush, line, eraser, clear part; area selection and area fill are placeholders
+    //   Mirror mode  everything also happens on the part's symmetry counterparts
     //   Layers       the four paint layers: select one, click its colour to change it (hidden for the eraser)
     //   Brush        size, hardness, and the strength of the current tool (the eraser has its own)
     //   Undo         the last strokes, lines and clears (also Ctrl+Z)
@@ -21,6 +22,8 @@ namespace VesselPainter.UI
         private const float ActionButtonHeight = 30f;
         private const float LayerRowHeight = 24f;
         private const float SliderRowHeight = 22f;
+        // Room for three lines of hint text, so the window keeps its size when the text changes.
+        private const float HintHeight = 52f;
         private const float ConfirmSeconds = 3f;
         private const string IconFolder = "VesselPainter/Icons/";
 
@@ -66,7 +69,7 @@ namespace VesselPainter.UI
             GUILayout.Space(6f);
             DrawActions();
             GUILayout.Space(4f);
-            GUILayout.Label(Hint(), GUI.skin.box, GUILayout.ExpandWidth(true));
+            GUILayout.Label(Hint(), HintStyle(), GUILayout.ExpandWidth(true), GUILayout.Height(HintHeight));
 
             GUI.DragWindow(new Rect(0f, 0f, windowRect.width - 30f, 22f));
         }
@@ -85,10 +88,13 @@ namespace VesselPainter.UI
             GUI.enabled = false;
             GUILayout.Toggle(false, Content("selectarea", "Select area", "Select area (coming later)"), GUI.skin.button, ToolSize());
             GUILayout.Toggle(false, Content("areafill", "Fill", "Area fill (coming later)"), GUI.skin.button, ToolSize());
-            GUILayout.EndHorizontal();
-            GUILayout.Toggle(false, ContentWithText("mirror", " Mirror mode", "Mirror mode (coming later)"), GUI.skin.button,
-                GUILayout.Height(ActionButtonHeight));
             GUI.enabled = enabled;
+            GUILayout.EndHorizontal();
+
+            tool.MirrorMode = GUILayout.Toggle(tool.MirrorMode,
+                ContentWithText("mirror", tool.MirrorMode ? " Mirror mode: on" : " Mirror mode: off",
+                    "Mirror mode: paint, erase and clear the symmetry counterparts of a part too"),
+                GUI.skin.button, GUILayout.Height(ActionButtonHeight));
         }
 
         private void ToolButton(PaintTool.Tool which, string icon, string tooltip)
@@ -207,6 +213,24 @@ namespace VesselPainter.UI
             }
             GUILayout.EndHorizontal();
             GUI.enabled = enabled;
+        }
+
+        // The skin's box, with word wrap, text at the top left.
+        private GUIStyle hintStyle;
+        private GUISkin hintSkin;
+
+        private GUIStyle HintStyle()
+        {
+            if (hintStyle == null || hintSkin != GUI.skin)
+            {
+                hintSkin = GUI.skin;
+                hintStyle = new GUIStyle(GUI.skin.box)
+                {
+                    wordWrap = true,
+                    alignment = TextAnchor.UpperLeft
+                };
+            }
+            return hintStyle;
         }
 
         private string Hint()

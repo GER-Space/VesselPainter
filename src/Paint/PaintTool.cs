@@ -108,6 +108,9 @@ namespace VesselPainter.Paint
             }
         }
 
+        // Mirror mode: everything painted, erased or cleared on a part also happens on its symmetry counterparts.
+        public bool MirrorMode { get; set; }
+
         // The part of the brush radius painted at full strength; the rest fades to the edge. Shared by brush and eraser.
         public float Hardness
         {
@@ -652,10 +655,22 @@ namespace VesselPainter.Paint
                 return;
             }
 
+            var parts = new HashSet<Part> { part };
+            if (MirrorMode && part.symmetryCounterparts != null)
+            {
+                foreach (Part counterpart in part.symmetryCounterparts)
+                {
+                    if (counterpart != null)
+                    {
+                        parts.Add(counterpart);
+                    }
+                }
+            }
+
             foreach (KeyValuePair<MeshRenderer, PaintOverlay> pair in overlays)
             {
-                // Child parts hang below their parent in the editor, so check that the renderer belongs to this part.
-                if (pair.Key == null || pair.Value == null || FlightGlobals.GetPartUpwardsCached(pair.Key.gameObject) != part)
+                // Child parts hang below their parent in the editor, so check that the renderer belongs to the part.
+                if (pair.Key == null || pair.Value == null || !parts.Contains(FlightGlobals.GetPartUpwardsCached(pair.Key.gameObject)))
                 {
                     continue;
                 }
@@ -709,13 +724,7 @@ namespace VesselPainter.Paint
                     return;
                 }
 
-                PaintOverlay overlay = GetOrCreateOverlay(renderer);
-                if (overlay != null)
-                {
-                    RememberBeforePaint(overlay);
-                    overlay.PaintPath(new[] { point }, PaintChannel, radius, Strength, true, hardness);
-                    strokeOverlays.Add(overlay);
-                }
+                PaintOnRenderer(renderer, new[] { point }, Strength, true);
             }
 
             strokeActive = true;
@@ -844,17 +853,93 @@ namespace VesselPainter.Paint
 
             foreach (KeyValuePair<MeshRenderer, List<Vector3>> pair in hitsByRenderer)
             {
-                PaintOverlay overlay = GetOrCreateOverlay(pair.Key);
-                if (overlay != null)
+                PaintOnRenderer(pair.Key, pair.Value.ToArray(), strength, stroke);
+            }
+        }
+
+        // Paints world points on one renderer, and with mirror mode on, the matching points on the same renderer of each
+        // symmetry counterpart of its part.
+        private void PaintOnRenderer(MeshRenderer renderer, Vector3[] worldPoints, float paintStrength, bool stroke)
+        {
+            PaintOne(renderer, worldPoints, paintStrength, stroke);
+            if (!MirrorMode)
+            {
+                return;
+            }
+
+            Part part = FlightGlobals.GetPartUpwardsCached(renderer.gameObject);
+            if (part == null || part.symmetryCounterparts == null || part.symmetryCounterparts.Count == 0)
+            {
+                return;
+            }
+
+            string path = RendererPath(renderer, part);
+            foreach (Part counterpart in part.symmetryCounterparts)
+            {
+                MeshRenderer match = counterpart != null ? RendererAt(counterpart, path) : null;
+                if (match == null)
                 {
-                    RememberBeforePaint(overlay);
-                    overlay.PaintPath(pair.Value.ToArray(), PaintChannel, radius, strength, stroke, hardness);
-                    if (stroke)
-                    {
-                        strokeOverlays.Add(overlay);
-                    }
+                    continue;
+                }
+
+                var mapped = new Vector3[worldPoints.Length];
+                for (int i = 0; i < worldPoints.Length; i++)
+                {
+                    mapped[i] = MapToCounterpart(part, counterpart, worldPoints[i]);
+                }
+                PaintOne(match, mapped, paintStrength, stroke);
+            }
+        }
+
+        private void PaintOne(MeshRenderer renderer, Vector3[] worldPoints, float paintStrength, bool stroke)
+        {
+            PaintOverlay overlay = GetOrCreateOverlay(renderer);
+            if (overlay == null)
+            {
+                return;
+            }
+
+            RememberBeforePaint(overlay);
+            overlay.PaintPath(worldPoints, PaintChannel, radius, paintStrength, stroke, hardness);
+            if (stroke)
+            {
+                strokeOverlays.Add(overlay);
+            }
+        }
+
+        // Where a point on a part lies on one of its symmetry counterparts.
+        //   Mirror symmetry (one counterpart): the two parts are reflections of each other across the plane halfway
+        //   between them, so the point is reflected across that plane, and paint on the outer side stays outside.
+        //   Radial symmetry: the counterparts are rotated copies, so the point keeps its place in the part's own space.
+        private static Vector3 MapToCounterpart(Part from, Part to, Vector3 world)
+        {
+            if (from.symMethod == SymmetryMethod.Mirror && from.symmetryCounterparts.Count == 1)
+            {
+                Vector3 a = from.transform.position;
+                Vector3 b = to.transform.position;
+                Vector3 normal = b - a;
+                if (normal.sqrMagnitude > 1e-8f)
+                {
+                    normal.Normalize();
+                    Vector3 middle = (a + b) * 0.5f;
+                    return world - 2f * Vector3.Dot(world - middle, normal) * normal;
                 }
             }
+            return to.transform.TransformPoint(from.transform.InverseTransformPoint(world));
+        }
+
+        // The renderer of a part at a renderer path (see RendererPath), or null.
+        private static MeshRenderer RendererAt(Part part, string path)
+        {
+            foreach (MeshRenderer candidate in part.GetComponentsInChildren<MeshRenderer>())
+            {
+                if (candidate != null && candidate.gameObject.name != PaintOverlay.ObjectName
+                    && FlightGlobals.GetPartUpwardsCached(candidate.gameObject) == part && RendererPath(candidate, part) == path)
+                {
+                    return candidate;
+                }
+            }
+            return null;
         }
 
         private void CancelLine()
