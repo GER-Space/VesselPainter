@@ -8,24 +8,22 @@ using VesselPainter.UI;
 
 namespace VesselPainter.Paint
 {
-    // Editor paint tool:
-    //   Spray can button in the toolbar   toggle paint mode
+    // Editor paint tool. Paint mode is on while the paint editor window is open (spray can button in the toolbar).
+    // The window selects the tool, layer, colours, brush size and strength (see PaintEditorWindow). Shortcuts:
     //   1 2 3 4      select paint layer (R, G, B, A)
-    //   C            change the colour of the selected layer
-    //   [ and ]      smaller / larger brush
-    //   Left mouse   paint while paint mode is on, outside the colour window and the layer bar; the stroke follows the mouse
-    //   Shift+click  set the start of a line, then Shift+click again to paint the line across the parts it passes over
+    //   Ctrl+Z       undo
+    //   Left mouse   brush and eraser: drag over the vessel; line: click the start and the end; clear part: click a part
+    //   Shift+click  with the brush or eraser: set the start of a line, then Shift+click again to paint the line
     //   Escape       cancel a pending line
     public class PaintTool : MonoBehaviour
     {
+        public enum Tool { Brush, Line, Eraser, ClearPart }
+
         // brush radius in metres on the part
-        private const float MinRadius = 0.01f;
-        private const float MaxRadius = 1f;
+        public const float MinRadius = 0.01f;
+        public const float MaxRadius = 1f;
+        public const float MinStrength = 0.02f;
         private const float DefaultStrength = 0.35f;
-        private const float LayerBarButtonSize = 40f;
-        private const float LayerBarSpacing = 44f;
-        private const float LayerBarTop = 170f;
-        private const float LayerBarRightMargin = 20f;
 
         // Line mode samples the screen between the two clicks this many pixels apart.
         private const float LineSampleSpacing = 4f;
@@ -49,6 +47,7 @@ namespace VesselPainter.Paint
 
         private readonly Dictionary<MeshRenderer, PaintOverlay> overlays = new Dictionary<MeshRenderer, PaintOverlay>();
         private readonly ColorPickerWindow picker = new ColorPickerWindow();
+        private PaintEditorWindow window;
 
         // Spray can button in KSP's toolbar (the application launcher), shown in the VAB and SPH.
         private const string ToolbarIcon = "VesselPainter/Icons/spraycan";
@@ -57,10 +56,62 @@ namespace VesselPainter.Paint
         private bool paintMode;
         private int layer;
         private float radius = 0.05f;
+        private float strength = DefaultStrength;
+        private Tool tool = Tool.Brush;
+
+        public Tool CurrentTool
+        {
+            get { return tool; }
+            set
+            {
+                if (tool != value)
+                {
+                    CancelLine();
+                    EndStroke();
+                    tool = value;
+                }
+            }
+        }
+
+        public int Layer
+        {
+            get { return layer; }
+            set { layer = Mathf.Clamp(value, 0, palette.Length - 1); }
+        }
+
+        public float Radius
+        {
+            get { return radius; }
+            set { radius = Mathf.Clamp(value, MinRadius, MaxRadius); }
+        }
 
         // Paint strength per application, 0..1. Drag strokes apply it every frame; a line applies it once.
-        // Meant to be bound to the settings menu later.
-        public float Strength { get; set; } = DefaultStrength;
+        public float Strength
+        {
+            get { return strength; }
+            set { strength = Mathf.Clamp(value, MinStrength, 1f); }
+        }
+
+        public int UndoCount
+        {
+            get { return undoSteps.Count; }
+        }
+
+        public Color LayerColor(int index)
+        {
+            return palette[index];
+        }
+
+        public void EditLayerColor(int index)
+        {
+            OpenPickerForLayer(index);
+        }
+
+        // The mask channel the current tool paints: the selected layer, or the eraser.
+        private int PaintChannel
+        {
+            get { return tool == Tool.Eraser ? PaintOverlay.EraseChannel : layer; }
+        }
         private bool warnedNotReadable;
         private bool warnedNoMesh;
 
@@ -81,6 +132,7 @@ namespace VesselPainter.Paint
 
         private void Start()
         {
+            window = new PaintEditorWindow(this);
             GameEvents.onEditorLoad.Add(OnEditorLoad);
             GameEvents.onEditorUndo.Add(OnEditorUndoRedo);
             GameEvents.onEditorRedo.Add(OnEditorUndoRedo);
@@ -130,8 +182,8 @@ namespace VesselPainter.Paint
             toolbarButton = null;
         }
 
-        // Turns paint mode on or off. The toolbar button follows, without calling back.
-        private void SetPaintMode(bool on)
+        // Turns paint mode, and with it the editor window, on or off. The toolbar button follows, without calling back.
+        public void SetPaintMode(bool on)
         {
             if (paintMode == on)
             {
@@ -142,6 +194,10 @@ namespace VesselPainter.Paint
             CancelLine();
             EndStroke();
             SetPaintLock(on);
+            if (!on)
+            {
+                picker.Close();
+            }
             if (toolbarButton != null)
             {
                 if (on)
@@ -373,18 +429,20 @@ namespace VesselPainter.Paint
                 return;
             }
 
-            if (Input.GetKeyDown(KeyCode.Alpha1)) layer = 0;
-            if (Input.GetKeyDown(KeyCode.Alpha2)) layer = 1;
-            if (Input.GetKeyDown(KeyCode.Alpha3)) layer = 2;
-            if (Input.GetKeyDown(KeyCode.Alpha4)) layer = 3;
-
-            if (Input.GetKeyDown(KeyCode.C))
+            if (paintMode)
             {
-                OpenPickerForLayer(layer);
+                for (int i = 0; i < palette.Length; i++)
+                {
+                    if (Input.GetKeyDown(KeyCode.Alpha1 + i))
+                    {
+                        Layer = i;
+                        if (tool == Tool.Eraser || tool == Tool.ClearPart)
+                        {
+                            CurrentTool = Tool.Brush;
+                        }
+                    }
+                }
             }
-
-            if (Input.GetKeyDown(KeyCode.LeftBracket)) radius = Mathf.Max(MinRadius, radius * 0.8f);
-            if (Input.GetKeyDown(KeyCode.RightBracket)) radius = Mathf.Min(MaxRadius, radius * 1.25f);
 
             if (Input.GetKeyDown(KeyCode.Escape))
             {
@@ -402,9 +460,19 @@ namespace VesselPainter.Paint
                 return;
             }
 
-            if (IsShiftHeld())
+            if (tool == Tool.ClearPart)
             {
-                // Line mode: one click per end point, no dragging.
+                EndStroke();
+                if (Input.GetMouseButtonDown(0))
+                {
+                    ClearPartAtMouse();
+                }
+                return;
+            }
+
+            if (tool == Tool.Line || IsShiftHeld())
+            {
+                // Line: one click per end point, no dragging.
                 EndStroke();
                 if (Input.GetMouseButtonDown(0))
                 {
@@ -429,7 +497,7 @@ namespace VesselPainter.Paint
 
             if (paintMode)
             {
-                DrawLayerBar();
+                window.OnGUI();
 
                 if (lineStartSet)
                 {
@@ -459,7 +527,7 @@ namespace VesselPainter.Paint
             int steps = Mathf.Clamp(Mathf.CeilToInt(length / LinePreviewSpacing), 1, MaxLineSamples);
 
             Color previous = GUI.color;
-            Color colour = palette[layer];
+            Color colour = tool == Tool.Eraser ? Color.white : palette[layer];
             Texture2D white = Texture2D.whiteTexture;
 
             // Dark outline first, so the line stays visible on light and dark surfaces.
@@ -516,47 +584,65 @@ namespace VesselPainter.Paint
             }
         }
 
-        // Layer bar on the right, under the top toolbar, so it is clear of KSP's funds and stage panels.
-        private void DrawLayerBar()
-        {
-            Rect frame = new Rect(LayerButtonRect(0).x - 8f, LayerBarTop - 34f, LayerBarButtonSize + 16f, LayerBarSpacing * palette.Length + 30f);
-            GUI.Box(frame, "Paint");
-
-            for (int i = 0; i < palette.Length; i++)
-            {
-                Rect button = LayerButtonRect(i);
-                Color previous = GUI.color;
-                GUI.color = new Color(palette[i].r, palette[i].g, palette[i].b, 1f);
-                string label = (i == layer ? "[" : "") + (i + 1) + (i == layer ? "]" : "");
-                if (GUI.Button(button, label))
-                {
-                    layer = i;
-                }
-                GUI.color = previous;
-            }
-        }
-
-        private static Rect LayerButtonRect(int index)
-        {
-            return new Rect(Screen.width - LayerBarButtonSize - LayerBarRightMargin, LayerBarTop + index * LayerBarSpacing, LayerBarButtonSize, LayerBarButtonSize);
-        }
-
-        // True when the mouse is over the colour window or the layer bar, so clicks there do not paint.
+        // True when the mouse is over the colour window or the editor window, so clicks there do not paint.
         private bool IsOverUi()
         {
             Vector2 mouse = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
-            if (picker.Contains(mouse))
+            return picker.Contains(mouse) || (window != null && window.Contains(mouse));
+        }
+
+        // Clear part tool: removes all paint of the part under the mouse, as one undo step.
+        private void ClearPartAtMouse()
+        {
+            MeshRenderer renderer;
+            Vector3 point;
+            if (!TryPickAtScreen(Input.mousePosition, out renderer, out point))
             {
-                return true;
+                return;
             }
-            for (int i = 0; i < palette.Length; i++)
+
+            Part part = FlightGlobals.GetPartUpwardsCached(renderer.gameObject);
+            if (part == null)
             {
-                if (LayerButtonRect(i).Contains(mouse))
+                return;
+            }
+
+            foreach (KeyValuePair<MeshRenderer, PaintOverlay> pair in overlays)
+            {
+                // Child parts hang below their parent in the editor, so check that the renderer belongs to this part.
+                if (pair.Key == null || pair.Value == null || FlightGlobals.GetPartUpwardsCached(pair.Key.gameObject) != part)
                 {
-                    return true;
+                    continue;
+                }
+
+                RememberBeforePaint(pair.Value);
+                pair.Value.Clear();
+            }
+            SaveDirty();
+            CommitUndoStep();
+        }
+
+        // Removes all paint of the craft in the editor, as one undo step.
+        public void ClearCraft()
+        {
+            uint craftId;
+            if (!TryCurrentCraft(out craftId))
+            {
+                return;
+            }
+
+            CancelLine();
+            EndStroke();
+            foreach (PaintOverlay overlay in overlays.Values)
+            {
+                if (overlay != null && overlay.Source != null && overlay.CraftId == craftId)
+                {
+                    RememberBeforePaint(overlay);
+                    overlay.Clear();
                 }
             }
-            return false;
+            SaveDirty();
+            CommitUndoStep();
         }
 
         // Drag painting: each frame paints along the screen from the last mouse position to the current one.
@@ -582,7 +668,7 @@ namespace VesselPainter.Paint
                 if (overlay != null)
                 {
                     RememberBeforePaint(overlay);
-                    overlay.PaintPath(new[] { point }, layer, radius, Strength, true);
+                    overlay.PaintPath(new[] { point }, PaintChannel, radius, Strength, true);
                     strokeOverlays.Add(overlay);
                 }
             }
@@ -634,7 +720,7 @@ namespace VesselPainter.Paint
             }
         }
 
-        private void Undo()
+        public void Undo()
         {
             if (undoSteps.Count == 0)
             {
@@ -717,7 +803,7 @@ namespace VesselPainter.Paint
                 if (overlay != null)
                 {
                     RememberBeforePaint(overlay);
-                    overlay.PaintPath(pair.Value.ToArray(), layer, radius, strength, stroke);
+                    overlay.PaintPath(pair.Value.ToArray(), PaintChannel, radius, strength, stroke);
                     if (stroke)
                     {
                         strokeOverlays.Add(overlay);

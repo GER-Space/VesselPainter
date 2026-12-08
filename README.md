@@ -12,15 +12,21 @@ Paint is drawn as a transparent overlay on a copy of each part's mesh, so the or
 
 ## Controls (editor)
 
-- The spray can button in the toolbar toggles paint mode. KSP's pick and place and gizmo tools are locked while it is on.
-- `1` to `4` select the layer (R, G, B, A)
-- `C` opens the colour window for the selected layer
-- `[` and `]` make the brush smaller or larger
-- Left mouse paints while paint mode is on, except over the colour window and the layer bar. The stroke follows the mouse.
-- Shift plus left click starts a line, and a second Shift plus left click ends it. A dotted preview follows the mouse while the line is pending. Lines work across parts.
-- `Escape` cancels a pending line.
+The spray can button in the toolbar opens the Vessel Painter window and turns paint mode on. KSP's pick and place, gizmo and undo tools are locked while it is on. Closing the window (or clicking the button again) turns paint mode off.
 
-Paint strength is a property (`PaintTool.Strength`), so a settings menu can change it later.
+The window has:
+
+- **Tool**: Brush (drag to paint), Line (click the start, then the end), Eraser (drag to remove paint) and Clear part (click a part to remove all its paint). Select area, Area fill and Mirror mode are shown but not working yet.
+- **Layers**: the four paint layers with their colours. Select a layer, or click Colour to change it in the colour window.
+- **Brush**: size (1 cm to 2 m) and strength.
+- **Undo** (the last 10 strokes, lines and clears) and **Clear craft** (click twice to confirm).
+
+Shortcuts while paint mode is on:
+
+- `1` to `4` select the layer.
+- `Ctrl+Z` undoes the last step.
+- Shift plus left click starts a line with the brush or eraser, and a second Shift plus left click ends it. A dotted preview follows the mouse while the line is pending. Lines work across parts.
+- `Escape` cancels a pending line.
 
 ## Paint cache
 

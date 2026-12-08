@@ -135,8 +135,20 @@ namespace VesselPainter.Paint
         public static void SaveMask(PaintOverlay overlay)
         {
             string folder = CraftFolder(overlay.CraftId);
+            string path = MaskPath(overlay.CraftId, overlay.PartKey, overlay.RendererPath);
             Directory.CreateDirectory(folder);
-            File.WriteAllBytes(MaskPath(overlay.CraftId, overlay.PartKey, overlay.RendererPath), overlay.EncodeMask());
+            // A mask without paint (erased or cleared) is removed instead of saved.
+            if (overlay.IsEmpty())
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            else
+            {
+                File.WriteAllBytes(path, overlay.EncodeMask());
+            }
             Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow);
         }
 

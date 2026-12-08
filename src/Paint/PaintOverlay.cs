@@ -11,6 +11,9 @@ namespace VesselPainter.Paint
     {
         public const string ObjectName = "VesselPainterOverlay";
 
+        // Channel for the eraser: takes all four weights back to zero.
+        public const int EraseChannel = 4;
+
         // Mask resolution in texels, square. Detail is set by this, not by the vertex count of the part.
         private const int MaskSize = 512;
 
@@ -186,7 +189,7 @@ namespace VesselPainter.Paint
         // Otherwise (line): each texel takes its weight from the nearest point in one call.
         public void PaintPath(Vector3[] worldPoints, int channel, float worldRadius, float strength, bool stroke = false)
         {
-            if (channel < 0 || channel > 3 || strength <= 0f || worldRadius <= 0f || worldPoints.Length == 0)
+            if (channel < 0 || channel > EraseChannel || strength <= 0f || worldRadius <= 0f || worldPoints.Length == 0)
             {
                 return;
             }
@@ -235,6 +238,29 @@ namespace VesselPainter.Paint
                 mask.Apply(false);
                 Dirty = true;
             }
+        }
+
+        // Removes all paint.
+        public void Clear()
+        {
+            texels = new Color32[MaskSize * MaskSize];
+            mask.SetPixels32(texels);
+            mask.Apply(false);
+            Dirty = true;
+        }
+
+        // True when no texel has any paint.
+        public bool IsEmpty()
+        {
+            for (int i = 0; i < texels.Length; i++)
+            {
+                Color32 t = texels[i];
+                if (t.r != 0 || t.g != 0 || t.b != 0 || t.a != 0)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         // Copy of the current mask pixels, for undo.
@@ -464,7 +490,8 @@ namespace VesselPainter.Paint
                 case 0: return new Color(1f, 0f, 0f, 0f);
                 case 1: return new Color(0f, 1f, 0f, 0f);
                 case 2: return new Color(0f, 0f, 1f, 0f);
-                default: return new Color(0f, 0f, 0f, 1f);
+                case 3: return new Color(0f, 0f, 0f, 1f);
+                default: return new Color(0f, 0f, 0f, 0f); // eraser
             }
         }
     }

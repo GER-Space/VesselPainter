@@ -94,6 +94,7 @@
     <Compile Include="Paint\FlightPaint.cs" />
     <Compile Include="VesselPainterSettings.cs" />
     <Compile Include="UI\ColorPickerWindow.cs" />
+    <Compile Include="UI\PaintEditorWindow.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
