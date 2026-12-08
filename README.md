@@ -2,7 +2,7 @@
 
 A Kerbal Space Program mod for painting vessel parts in the VAB and SPH.
 
-Paint is drawn as a transparent overlay on a copy of each part's mesh, so the original part and its materials are never modified. Paint is stored per vertex of that copy: four weights (R, G, B, A), each blending one flat colour over the part's existing texture. Painting works in world space, so strokes do not depend on the part's UV layout.
+Paint is drawn as a transparent overlay on a copy of each part's mesh, so the original part and its materials are never modified. Each painted renderer has a 512 × 512 mask on a second UV set. The mask holds four weights (R, G, B, A), each blending one flat colour over the part's existing texture. Where UV islands overlap or fall outside the unit square, they are packed into it for the mask only.
 
 ## Layout
 
@@ -12,17 +12,30 @@ Paint is drawn as a transparent overlay on a copy of each part's mesh, so the or
 
 ## Controls (editor)
 
-- `P` toggles paint mode
+- `P` toggles paint mode. KSP's pick and place and gizmo tools are locked while it is on.
 - `1` to `4` select the layer (R, G, B, A)
 - `C` opens the colour window for the selected layer
 - `[` and `]` make the brush smaller or larger
-- Left mouse paints while paint mode is on, except over the colour window and the layer bar
+- Left mouse paints while paint mode is on, except over the colour window and the layer bar. The stroke follows the mouse.
+- Shift plus left click starts a line, and a second Shift plus left click ends it. A dotted preview follows the mouse while the line is pending. Lines work across parts.
+- `Escape` cancels a pending line.
+
+Paint strength is a property (`PaintTool.Strength`), so a settings menu can change it later.
+
+## Paint cache
+
+Paint is not written into the craft file. Each craft's masks are kept in `GameData/VesselPainter/PluginData/Cache/<craft id>/`, and the four layer colours in `palette.txt`. Each part is matched by its position in the craft and its part name, so paint comes back when the craft is loaded again, including in the same editor session.
+
+The cache keeps at most 100 crafts. The least recently used craft is removed first. The limit is set in the KSP game settings under **VesselPainter > Paint Settings > Max cached crafts** (10 to 500).
+
+Paint saved with an earlier version of the mod is not found and has to be painted again.
 
 The paint position comes from the part's visible mesh, not from its collider, because KSP colliders are separate simplified objects. This needs the mesh to be readable on the CPU. The log says so when a mesh is not. Painting also needs the shader bundle rebuilt from the current `Shaders/PaintMask.shader`, which reads the paint mask from UV1.
 
+The mod does not yet carry normal and specular maps over to the overlay, so the paint is shaded with flat lighting only.
+
 The colour window is in `src/UI/ColorPickerWindow.cs`. It follows the layout of the colour picker in Kerbal Konstructs, but it is its own code, so VesselPainter does not need Kerbal Konstructs.
 
-Part selection is still active, so clicks can also select parts while painting. Input locking comes later.
 
 ## Shader bundle
 

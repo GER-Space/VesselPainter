@@ -57,9 +57,6 @@ namespace VesselPainter.Paint
             vertices = mesh.vertices;
             timer.Stop();
 
-            VesselPainter.Log.UserInfo("paint overlay for " + source.name + ": " + vertices.Length + " vertices, " + layout.Islands + " islands, "
-                + (layout.Packed ? "moved to a new layout at scale " + layout.Scale : "UV0 kept")
-                + ", built in " + timer.ElapsedMilliseconds + " ms");
 
             mask = new Texture2D(MaskSize, MaskSize, TextureFormat.RGBA32, false, true)
             {

@@ -10,7 +10,6 @@ namespace VesselPainter
         private void Start()
         {
             gameObject.AddComponent<PaintTool>();
-            Log.UserInfo("editor addon started");
         }
     }
 }

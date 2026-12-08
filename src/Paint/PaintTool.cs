@@ -60,9 +60,6 @@ namespace VesselPainter.Paint
         // Stroke in progress: the last point painted, so the next frame can fill the gap to the mouse.
         private bool strokeActive;
         private Vector2 strokeLastScreen;
-        private bool loggedStroke;
-        private int strokeSamples;
-        private int strokeHits;
         private readonly HashSet<PaintOverlay> strokeOverlays = new HashSet<PaintOverlay>();
 
         // Line mode: start point of a line waiting for its end.
@@ -101,7 +98,6 @@ namespace VesselPainter.Paint
                 CancelLine();
                 EndStroke();
                 SetPaintLock(paintMode);
-                Log.UserInfo("paint mode " + (paintMode ? "on" : "off"));
             }
 
             if (Input.GetKeyDown(KeyCode.Alpha1)) layer = 0;
@@ -306,16 +302,6 @@ namespace VesselPainter.Paint
                     overlay.PaintPath(new[] { point }, layer, radius, Strength, true);
                     strokeOverlays.Add(overlay);
                 }
-
-                if (!loggedStroke)
-                {
-                    // Compare the mouse position with where the hit point projects on screen. They should match.
-                    loggedStroke = true;
-                    Vector3 projected = EditorCamera.Instance.cam.WorldToScreenPoint(point);
-                    Log.UserInfo("stroke: mouse " + mouse + ", hit projects to " + projected + ", renderer " + renderer.name
-                        + ", lossyScale " + renderer.transform.lossyScale + ", localScale " + renderer.transform.localScale
-                        + ", mesh " + renderer.GetComponent<MeshFilter>().sharedMesh.name);
-                }
             }
 
             strokeActive = true;
@@ -328,14 +314,7 @@ namespace VesselPainter.Paint
             {
                 SaveDirty();
             }
-            if (strokeActive && strokeSamples > 0)
-            {
-                Log.UserInfo("drag summary: " + strokeSamples + " samples, " + strokeHits + " hit the model");
-            }
             strokeActive = false;
-            loggedStroke = false;
-            strokeSamples = 0;
-            strokeHits = 0;
             foreach (PaintOverlay overlay in strokeOverlays)
             {
                 if (overlay != null)
@@ -360,17 +339,11 @@ namespace VesselPainter.Paint
             {
                 lineStartSet = true;
                 lineStart = point;
-                Log.UserInfo("line start set on " + renderer.name);
                 return;
             }
 
-            strokeSamples = 0;
-            strokeHits = 0;
             PaintScreenLine(EditorCamera.Instance.cam.WorldToScreenPoint(lineStart), Input.mousePosition, Strength, false);
             SaveDirty();
-            Log.UserInfo("line summary: " + strokeSamples + " samples, " + strokeHits + " hit the model");
-            strokeSamples = 0;
-            strokeHits = 0;
             CancelLine();
         }
 
@@ -395,12 +368,10 @@ namespace VesselPainter.Paint
             {
                 MeshRenderer renderer;
                 Vector3 point;
-                strokeSamples++;
                 if (!TryPickAtScreen(Vector2.Lerp(from, to, (float)i / steps), out renderer, out point, fallback))
                 {
                     continue;
                 }
-                strokeHits++;
 
                 List<Vector3> points;
                 if (!hitsByRenderer.TryGetValue(renderer, out points))
