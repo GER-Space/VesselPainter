@@ -9,7 +9,7 @@ using VesselPainter.UI;
 namespace VesselPainter.Paint
 {
     // Editor paint tool:
-    //   Paint can button in the toolbar   toggle paint mode
+    //   Spray can button in the toolbar   toggle paint mode
     //   1 2 3 4      select paint layer (R, G, B, A)
     //   C            change the colour of the selected layer
     //   [ and ]      smaller / larger brush
@@ -50,8 +50,8 @@ namespace VesselPainter.Paint
         private readonly Dictionary<MeshRenderer, PaintOverlay> overlays = new Dictionary<MeshRenderer, PaintOverlay>();
         private readonly ColorPickerWindow picker = new ColorPickerWindow();
 
-        // Paint can button in KSP's toolbar (the application launcher), shown in the VAB and SPH.
-        private const string ToolbarIcon = "VesselPainter/Icons/paintcan";
+        // Spray can button in KSP's toolbar (the application launcher), shown in the VAB and SPH.
+        private const string ToolbarIcon = "VesselPainter/Icons/spraycan";
         private ApplicationLauncherButton toolbarButton;
 
         private bool paintMode;
