@@ -55,6 +55,13 @@ namespace VesselPainter.Paint
                 launchCraftId = EditorLogic.fetch.ship.persistentId;
                 Log.UserInfo("flight: launch of craft " + launchCraftId + " requested");
             }
+            else if (HighLogic.LoadedScene == GameScenes.SPACECENTER && scene == GameScenes.FLIGHT && TryLaunchCraftFromFile(out launchCraftId))
+            {
+                // Launch from the launch pad or runway dialog: FlightDriver.StartWithNewLaunch has set the craft file
+                // before it requested the scene, and the craft's id is in that file.
+                launchPending = true;
+                Log.UserInfo("flight: launch of craft " + launchCraftId + " from the Space Center requested");
+            }
             else
             {
                 launchPending = false;
@@ -65,6 +72,21 @@ namespace VesselPainter.Paint
             {
                 DestroyAll();
             }
+        }
+
+        // The persistentId of the craft file a new launch loads, which is the name of its folder in the paint cache.
+        private static bool TryLaunchCraftFromFile(out uint craftId)
+        {
+            craftId = 0;
+            string path = FlightDriver.newShipToLoadPath;
+            if (FlightDriver.StartupBehaviour != FlightDriver.StartupBehaviours.NEW_FROM_FILE || string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                return false;
+            }
+
+            ConfigNode craft = ConfigNode.Load(path);
+            string value = craft != null ? craft.GetValue("persistentId") : null;
+            return value != null && uint.TryParse(value, out craftId) && craftId != 0;
         }
 
         private void OnVesselCreated(Vessel vessel)
