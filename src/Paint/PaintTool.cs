@@ -56,7 +56,9 @@ namespace VesselPainter.Paint
         private bool paintMode;
         private int layer;
         private float radius = 0.05f;
-        private float strength = DefaultStrength;
+        // The brush and line share one strength; the eraser has its own, at full strength by default.
+        private float brushStrength = DefaultStrength;
+        private float eraserStrength = 1f;
         private Tool tool = Tool.Brush;
 
         public Tool CurrentTool
@@ -85,11 +87,23 @@ namespace VesselPainter.Paint
             set { radius = Mathf.Clamp(value, MinRadius, MaxRadius); }
         }
 
-        // Paint strength per application, 0..1. Drag strokes apply it every frame; a line applies it once.
+        // Strength of the current tool per application, 0..1: the eraser's own, or the brush's for the other tools.
+        // Drag strokes apply it every frame; a line applies it once.
         public float Strength
         {
-            get { return strength; }
-            set { strength = Mathf.Clamp(value, MinStrength, 1f); }
+            get { return tool == Tool.Eraser ? eraserStrength : brushStrength; }
+            set
+            {
+                float clamped = Mathf.Clamp(value, MinStrength, 1f);
+                if (tool == Tool.Eraser)
+                {
+                    eraserStrength = clamped;
+                }
+                else
+                {
+                    brushStrength = clamped;
+                }
+            }
         }
 
         public int UndoCount

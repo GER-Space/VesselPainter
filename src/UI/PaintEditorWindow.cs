@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using VesselPainter.Paint;
 
@@ -6,21 +7,25 @@ namespace VesselPainter.UI
     // The paint editor window (IMGUI, same style as the colour window). It is open while paint mode is on; the spray
     // can button in the toolbar and the window's close button turn both on and off.
     //
-    //   Tool         brush, line, eraser, clear part; area selection and area fill are placeholders for later
-    //   Mirror       placeholder for later
-    //   Layers       the four paint layers: select one, change its colour
-    //   Brush        size and strength
+    //   Tool         brush, line, eraser, clear part; area selection, area fill and mirror mode are placeholders
+    //   Layers       the four paint layers: select one, click its colour to change it (hidden for the eraser)
+    //   Brush        size, and the strength of the current tool (the eraser has its own)
     //   Undo         the last strokes, lines and clears (also Ctrl+Z)
-    //   Craft        clear the paint of the whole craft (asks for a second click)
+    //   Clear craft  removes the paint of the whole craft (asks for a second click)
+    // The button icons are 32x32 PNGs in GameData/VesselPainter/Icons.
     public class PaintEditorWindow
     {
         private const int WindowId = 0x5651;
-        private const float Width = 270f;
+        private const float Width = 280f;
+        private const float ToolButtonSize = 38f;
+        private const float ActionButtonHeight = 30f;
         private const float ConfirmSeconds = 3f;
+        private const string IconFolder = "VesselPainter/Icons/";
 
         private static readonly string[] LayerNames = { "Layer 1", "Layer 2", "Layer 3", "Layer 4" };
 
         private readonly PaintTool tool;
+        private readonly Dictionary<string, Texture2D> icons = new Dictionary<string, Texture2D>();
         private Rect windowRect = new Rect(Screen.width - Width - 60f, 120f, Width, 10f);
         private float clearCraftArmedUntil = -1f;
 
@@ -49,8 +54,11 @@ namespace VesselPainter.UI
             }
 
             DrawTools();
-            GUILayout.Space(6f);
-            DrawLayers();
+            if (tool.CurrentTool != PaintTool.Tool.Eraser)
+            {
+                GUILayout.Space(6f);
+                DrawLayers();
+            }
             GUILayout.Space(6f);
             DrawBrush();
             GUILayout.Space(6f);
@@ -63,32 +71,36 @@ namespace VesselPainter.UI
 
         private void DrawTools()
         {
-            GUILayout.Label("Tool");
+            GUILayout.Label("Tool: " + ToolName(tool.CurrentTool));
             GUILayout.BeginHorizontal();
-            ToolButton(PaintTool.Tool.Brush, "Brush");
-            ToolButton(PaintTool.Tool.Line, "Line");
-            ToolButton(PaintTool.Tool.Eraser, "Eraser");
-            ToolButton(PaintTool.Tool.ClearPart, "Clear part");
-            GUILayout.EndHorizontal();
+            ToolButton(PaintTool.Tool.Brush, "brush", "Brush: drag to paint, Shift+click for a line");
+            ToolButton(PaintTool.Tool.Line, "line", "Line: click the start, then the end");
+            ToolButton(PaintTool.Tool.Eraser, "eraser", "Eraser: drag to remove paint");
+            ToolButton(PaintTool.Tool.ClearPart, "clearpart", "Clear part: click a part to remove all its paint");
 
             // Not working yet: shown so the layout is complete, disabled until the functions exist.
             bool enabled = GUI.enabled;
             GUI.enabled = false;
-            GUILayout.BeginHorizontal();
-            GUILayout.Toggle(false, new GUIContent("Select area", "Coming later"), GUI.skin.button);
-            GUILayout.Toggle(false, new GUIContent("Area fill", "Coming later"), GUI.skin.button);
+            GUILayout.Toggle(false, Content("selectarea", "Select area", "Select area (coming later)"), GUI.skin.button, ToolSize());
+            GUILayout.Toggle(false, Content("areafill", "Fill", "Area fill (coming later)"), GUI.skin.button, ToolSize());
             GUILayout.EndHorizontal();
-            GUILayout.Toggle(false, new GUIContent(" Mirror mode", "Coming later"));
+            GUILayout.Toggle(false, ContentWithText("mirror", " Mirror mode", "Mirror mode (coming later)"), GUI.skin.button,
+                GUILayout.Height(ActionButtonHeight));
             GUI.enabled = enabled;
         }
 
-        private void ToolButton(PaintTool.Tool which, string label)
+        private void ToolButton(PaintTool.Tool which, string icon, string tooltip)
         {
             bool selected = tool.CurrentTool == which;
-            if (GUILayout.Toggle(selected, label, GUI.skin.button) && !selected)
+            if (GUILayout.Toggle(selected, Content(icon, ToolName(which), tooltip), GUI.skin.button, ToolSize()) && !selected)
             {
                 tool.CurrentTool = which;
             }
+        }
+
+        private static GUILayoutOption[] ToolSize()
+        {
+            return new[] { GUILayout.Width(ToolButtonSize), GUILayout.Height(ToolButtonSize) };
         }
 
         private void DrawLayers()
@@ -97,31 +109,41 @@ namespace VesselPainter.UI
             for (int i = 0; i < LayerNames.Length; i++)
             {
                 GUILayout.BeginHorizontal();
-                bool selected = tool.Layer == i && tool.CurrentTool != PaintTool.Tool.Eraser;
+                bool selected = tool.Layer == i;
                 if (GUILayout.Toggle(selected, "", GUILayout.Width(18f)) && !selected)
                 {
-                    tool.Layer = i;
-                    if (tool.CurrentTool == PaintTool.Tool.Eraser || tool.CurrentTool == PaintTool.Tool.ClearPart)
-                    {
-                        tool.CurrentTool = PaintTool.Tool.Brush;
-                    }
+                    SelectLayer(i);
                 }
 
-                Rect swatch = GUILayoutUtility.GetRect(36f, 18f, GUILayout.Width(36f));
-                DrawSwatch(swatch, tool.LayerColor(i));
-                GUILayout.Label(LayerNames[i]);
-                if (GUILayout.Button("Colour", GUILayout.Width(64f)))
+                // The colour field: a click selects the layer and opens the colour window for it.
+                Rect field = GUILayoutUtility.GetRect(60f, 20f, GUILayout.Width(60f), GUILayout.Height(20f));
+                if (GUI.Button(field, new GUIContent("", "Click to change the colour of " + LayerNames[i])))
                 {
-                    tool.Layer = i;
+                    SelectLayer(i);
                     tool.EditLayerColor(i);
+                }
+                DrawSwatch(field, tool.LayerColor(i));
+
+                if (GUILayout.Button(LayerNames[i], GUI.skin.label))
+                {
+                    SelectLayer(i);
                 }
                 GUILayout.EndHorizontal();
             }
         }
 
+        private void SelectLayer(int index)
+        {
+            tool.Layer = index;
+            if (tool.CurrentTool == PaintTool.Tool.ClearPart)
+            {
+                tool.CurrentTool = PaintTool.Tool.Brush;
+            }
+        }
+
         private void DrawBrush()
         {
-            GUILayout.Label("Brush");
+            GUILayout.Label(tool.CurrentTool == PaintTool.Tool.Eraser ? "Eraser" : "Brush");
 
             // Size on a logarithmic slider, so small brushes get as much of the slider as large ones.
             GUILayout.BeginHorizontal();
@@ -146,14 +168,17 @@ namespace VesselPainter.UI
 
             GUILayout.BeginHorizontal();
             GUI.enabled = enabled && tool.UndoCount > 0;
-            if (GUILayout.Button("Undo (" + tool.UndoCount + ")"))
+            if (GUILayout.Button(ContentWithText("undo", " Undo (" + tool.UndoCount + ")", "Undo the last step (Ctrl+Z)"),
+                GUILayout.Height(ActionButtonHeight)))
             {
                 tool.Undo();
             }
 
             GUI.enabled = enabled;
             bool armed = Time.realtimeSinceStartup < clearCraftArmedUntil;
-            if (GUILayout.Button(armed ? "Click to confirm" : "Clear craft"))
+            string label = armed ? " Confirm" : " Clear craft";
+            if (GUILayout.Button(ContentWithText("clearcraft", label, "Remove all paint of the craft (click twice)"),
+                GUILayout.Height(ActionButtonHeight)))
             {
                 if (armed)
                 {
@@ -181,12 +206,51 @@ namespace VesselPainter.UI
                 case PaintTool.Tool.Line:
                     return "Click the start, then the end of the line. Escape cancels.";
                 case PaintTool.Tool.Eraser:
-                    return "Drag over the paint to remove it.";
+                    return "Drag over the paint to remove it. Shift+click erases a line.";
                 case PaintTool.Tool.ClearPart:
                     return "Click a part to remove all its paint.";
                 default:
                     return "Drag to paint. Shift+click draws a line.";
             }
+        }
+
+        private static string ToolName(PaintTool.Tool which)
+        {
+            switch (which)
+            {
+                case PaintTool.Tool.Line: return "Line";
+                case PaintTool.Tool.Eraser: return "Eraser";
+                case PaintTool.Tool.ClearPart: return "Clear part";
+                default: return "Brush";
+            }
+        }
+
+        // An icon button, or its text when the icon is missing.
+        private GUIContent Content(string icon, string fallbackText, string tooltip)
+        {
+            Texture2D texture = Icon(icon);
+            return texture != null ? new GUIContent(texture, tooltip) : new GUIContent(fallbackText, tooltip);
+        }
+
+        private GUIContent ContentWithText(string icon, string text, string tooltip)
+        {
+            Texture2D texture = Icon(icon);
+            return texture != null ? new GUIContent(text, texture, tooltip) : new GUIContent(text.Trim(), tooltip);
+        }
+
+        private Texture2D Icon(string name)
+        {
+            Texture2D texture;
+            if (!icons.TryGetValue(name, out texture))
+            {
+                texture = GameDatabase.Instance != null ? GameDatabase.Instance.GetTexture(IconFolder + name, false) : null;
+                if (texture == null)
+                {
+                    Log.UserWarning("icon " + IconFolder + name + ".png not found");
+                }
+                icons[name] = texture;
+            }
+            return texture;
         }
 
         private static string FormatSize(float metres)
@@ -199,9 +263,9 @@ namespace VesselPainter.UI
             float max = Mathf.Max(1f, Mathf.Max(color.r, Mathf.Max(color.g, color.b)));
             Color previous = GUI.color;
             GUI.color = Color.black;
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(rect.x + 2f, rect.y + 2f, rect.width - 4f, rect.height - 4f), Texture2D.whiteTexture);
             GUI.color = new Color(color.r / max, color.g / max, color.b / max, 1f);
-            GUI.DrawTexture(new Rect(rect.x + 1f, rect.y + 1f, rect.width - 2f, rect.height - 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(rect.x + 3f, rect.y + 3f, rect.width - 6f, rect.height - 6f), Texture2D.whiteTexture);
             GUI.color = previous;
         }
     }
