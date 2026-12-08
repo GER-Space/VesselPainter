@@ -7,7 +7,7 @@ namespace VesselPainter.UI
     // The paint editor window (IMGUI, same style as the colour window). It is open while paint mode is on; the spray
     // can button in the toolbar and the window's close button turn both on and off.
     //
-    //   Tool         brush, line, eraser, clear part, area fill; area selection is a placeholder
+    //   Tool         brush, line, eraser, area fill, clear part, rectangle and lasso selection (with Clear selection)
     //   Mirror mode  everything also happens on the part's symmetry counterparts
     //   Layers       the four paint layers: select one, click its colour to change it (hidden for the eraser)
     //   Brush        size, hardness, and the strength of the current tool (the eraser has its own)
@@ -17,7 +17,7 @@ namespace VesselPainter.UI
     public class PaintEditorWindow
     {
         private const int WindowId = 0x5651;
-        private const float Width = 280f;
+        private const float Width = 300f;
         private const float ToolButtonSize = 38f;
         private const float ActionButtonHeight = 30f;
         private const float LayerRowHeight = 24f;
@@ -81,15 +81,23 @@ namespace VesselPainter.UI
             ToolButton(PaintTool.Tool.Brush, "brush", "Brush: drag to paint, Shift+click for a line");
             ToolButton(PaintTool.Tool.Line, "line", "Line: click the start, then the end");
             ToolButton(PaintTool.Tool.Eraser, "eraser", "Eraser: drag to remove paint");
-            ToolButton(PaintTool.Tool.ClearPart, "clearpart", "Clear part: click a part to remove all its paint");
-
-            // Not working yet: shown so the layout is complete, disabled until the function exists.
-            bool enabled = GUI.enabled;
-            GUI.enabled = false;
-            GUILayout.Toggle(false, Content("selectarea", "Select area", "Select area (coming later)"), GUI.skin.button, ToolSize());
-            GUI.enabled = enabled;
             ToolButton(PaintTool.Tool.AreaFill, "areafill", "Area fill: click a surface to fill it with the selected layer");
+            ToolButton(PaintTool.Tool.ClearPart, "clearpart", "Clear part: click a part to remove all its paint");
+            ToolButton(PaintTool.Tool.SelectRect, "selectarea", "Rectangle selection: drag a rectangle; painting then stays inside it");
+            ToolButton(PaintTool.Tool.SelectLasso, "lasso", "Lasso selection: hold the mouse and draw around an area; painting then stays inside it");
             GUILayout.EndHorizontal();
+
+            if (tool.HasSelection)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("Painting stays inside the selection.");
+                if (GUILayout.Button(new GUIContent("Clear selection", "Remove the selection, so the whole craft can be painted again"),
+                    GUILayout.Width(110f)))
+                {
+                    tool.ClearSelection();
+                }
+                GUILayout.EndHorizontal();
+            }
 
             tool.MirrorMode = GUILayout.Toggle(tool.MirrorMode,
                 ContentWithText("mirror", tool.MirrorMode ? " Mirror mode: on" : " Mirror mode: off",
@@ -258,6 +266,10 @@ namespace VesselPainter.UI
                     return "Click a part to remove all its paint.";
                 case PaintTool.Tool.AreaFill:
                     return "Click a surface to fill it with the selected layer. The fill covers the connected surface of that mesh.";
+                case PaintTool.Tool.SelectRect:
+                    return "Drag a rectangle over the craft. Brush, line, eraser and fill then paint only inside it, from any view, until you clear it.";
+                case PaintTool.Tool.SelectLasso:
+                    return "Hold the mouse and draw around an area. Brush, line, eraser and fill then paint only inside it, until you clear it.";
                 default:
                     return "Drag to paint. Shift+click draws a line.";
             }
@@ -271,6 +283,8 @@ namespace VesselPainter.UI
                 case PaintTool.Tool.Eraser: return "Eraser";
                 case PaintTool.Tool.ClearPart: return "Clear part";
                 case PaintTool.Tool.AreaFill: return "Area fill";
+                case PaintTool.Tool.SelectRect: return "Rectangle selection";
+                case PaintTool.Tool.SelectLasso: return "Lasso selection";
                 default: return "Brush";
             }
         }

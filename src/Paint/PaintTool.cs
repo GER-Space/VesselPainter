@@ -12,12 +12,21 @@ namespace VesselPainter.Paint
     // The window selects the tool, layer, colours, brush size and strength (see PaintEditorWindow). Shortcuts:
     //   1 2 3 4      select paint layer (R, G, B, A)
     //   Ctrl+Z       undo
-    //   Left mouse   brush and eraser: drag over the vessel; line: click the start and the end; clear part: click a part
+    //   Left mouse   brush and eraser: drag over the vessel; line: click the start and the end; area fill and clear part:
+    //                click a part; rectangle and lasso selection: drag around an area
+    //   Escape       cancel a pending line or a selection being drawn
     //   Shift+click  with the brush or eraser: set the start of a line, then Shift+click again to paint the line
-    //   Escape       cancel a pending line
     public class PaintTool : MonoBehaviour
     {
-        public enum Tool { Brush, Line, Eraser, ClearPart, AreaFill }
+        public enum Tool { Brush, Line, Eraser, ClearPart, AreaFill, SelectRect, SelectLasso }
+
+        // Lasso points are taken this many pixels apart; the selection's outline is traced on the craft every
+        // OutlineSpacing pixels along its edge.
+        private const float LassoSpacing = 4f;
+        private const float OutlineSpacing = 5f;
+        private const int MaxOutlineSamples = 800;
+        // Rectangles or lassos smaller than this (in square pixels) are taken as a click and ignored.
+        private const float MinSelectionArea = 16f;
 
         // A symmetric copy of an area fill click counts when it lies this close to a mesh of the part, in metres.
         private const float FillCopyTolerance = 0.05f;
@@ -76,9 +85,28 @@ namespace VesselPainter.Paint
                 {
                     CancelLine();
                     EndStroke();
+                    selecting = false;
                     tool = value;
                 }
             }
+        }
+
+        // The painting area. Brush, line, eraser and area fill paint only inside it; it stays until cleared.
+        private PaintSelection selection;
+        // A rectangle or lasso being drawn: where it started, and the lasso's points, in screen pixels.
+        private bool selecting;
+        private Vector2 selectStart;
+        private readonly List<Vector2> lassoPoints = new List<Vector2>();
+
+        public bool HasSelection
+        {
+            get { return selection != null; }
+        }
+
+        public void ClearSelection()
+        {
+            selection = null;
+            selecting = false;
         }
 
         public int Layer
@@ -261,6 +289,7 @@ namespace VesselPainter.Paint
 
         private void OnEditorLoad(ShipConstruct ship, CraftBrowserDialog.LoadType type)
         {
+            ClearSelection();
             splitFromId = 0;
             undoSteps.Clear();
             undoBefore.Clear();
@@ -361,6 +390,7 @@ namespace VesselPainter.Paint
         // A new craft: the old parts are destroyed at the end of this frame, so their overlays are removed after it.
         private void OnEditorRestart()
         {
+            ClearSelection();
             splitFromId = 0;
             undoSteps.Clear();
             undoBefore.Clear();
@@ -494,6 +524,7 @@ namespace VesselPainter.Paint
             if (Input.GetKeyDown(KeyCode.Escape))
             {
                 CancelLine();
+                selecting = false;
             }
 
             if (paintMode && Input.GetKeyDown(KeyCode.Z) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)))
@@ -501,9 +532,29 @@ namespace VesselPainter.Paint
                 Undo();
             }
 
+            // A rectangle or lasso keeps going when the mouse passes over a window.
+            if (paintMode && selecting)
+            {
+                UpdateSelecting();
+                return;
+            }
+
             if (!paintMode || IsOverUi())
             {
                 EndStroke();
+                return;
+            }
+
+            if (tool == Tool.SelectRect || tool == Tool.SelectLasso)
+            {
+                EndStroke();
+                if (Input.GetMouseButtonDown(0))
+                {
+                    selecting = true;
+                    selectStart = Input.mousePosition;
+                    lassoPoints.Clear();
+                    lassoPoints.Add(selectStart);
+                }
                 return;
             }
 
@@ -558,6 +609,15 @@ namespace VesselPainter.Paint
 
             if (paintMode)
             {
+                if (selection != null)
+                {
+                    DrawSelectionOutline();
+                }
+                if (selecting)
+                {
+                    DrawSelectingShape();
+                }
+
                 window.OnGUI();
 
                 if (lineStartSet)
@@ -567,6 +627,146 @@ namespace VesselPainter.Paint
             }
 
             GUI.skin = previousSkin;
+        }
+
+        // While the mouse is held: follow it with the rectangle, or add lasso points. On release the selection is made.
+        private void UpdateSelecting()
+        {
+            Vector2 mouse = Input.mousePosition;
+            if (tool == Tool.SelectLasso && (mouse - lassoPoints[lassoPoints.Count - 1]).magnitude >= LassoSpacing)
+            {
+                lassoPoints.Add(mouse);
+            }
+
+            if (!Input.GetMouseButton(0))
+            {
+                selecting = false;
+                FinishSelection(mouse);
+            }
+        }
+
+        private List<Vector2> SelectingPolygon(Vector2 mouse)
+        {
+            if (tool == Tool.SelectLasso)
+            {
+                return new List<Vector2>(lassoPoints);
+            }
+
+            return new List<Vector2>
+            {
+                selectStart,
+                new Vector2(mouse.x, selectStart.y),
+                mouse,
+                new Vector2(selectStart.x, mouse.y)
+            };
+        }
+
+        // Makes the selection from the finished shape, replacing the old one, and traces its outline on the craft.
+        private void FinishSelection(Vector2 mouse)
+        {
+            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
+            {
+                return;
+            }
+
+            List<Vector2> polygon = SelectingPolygon(mouse);
+            if (polygon.Count < 3 || Mathf.Abs(PolygonArea(polygon)) < MinSelectionArea)
+            {
+                return;
+            }
+
+            var made = new PaintSelection(EditorCamera.Instance.cam, polygon);
+            if (made.IsEmpty)
+            {
+                return;
+            }
+
+            float perimeter = 0f;
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                perimeter += Vector2.Distance(polygon[i], polygon[(i + 1) % polygon.Count]);
+            }
+            float spacing = Mathf.Max(OutlineSpacing, perimeter / MaxOutlineSamples);
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                Vector2 a = polygon[i];
+                Vector2 b = polygon[(i + 1) % polygon.Count];
+                int steps = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(a, b) / spacing));
+                for (int k = 0; k < steps; k++)
+                {
+                    MeshRenderer renderer;
+                    Vector3 point;
+                    if (TryPickAtScreen(Vector2.Lerp(a, b, (float)k / steps), out renderer, out point))
+                    {
+                        made.Outline.Add(point);
+                    }
+                }
+            }
+
+            selection = made;
+        }
+
+        private static float PolygonArea(List<Vector2> polygon)
+        {
+            float area = 0f;
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                Vector2 a = polygon[i];
+                Vector2 b = polygon[(i + 1) % polygon.Count];
+                area += a.x * b.y - b.x * a.y;
+            }
+            return area * 0.5f;
+        }
+
+        // The selection's edge on the craft, as dots seen from the current camera.
+        private void DrawSelectionOutline()
+        {
+            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
+            {
+                return;
+            }
+
+            Camera cam = EditorCamera.Instance.cam;
+            Color previous = GUI.color;
+            foreach (Vector3 point in selection.Outline)
+            {
+                Vector3 screen = cam.WorldToScreenPoint(point);
+                if (screen.z < 0f)
+                {
+                    continue;
+                }
+
+                float x = screen.x;
+                float y = Screen.height - screen.y;
+                GUI.color = Color.black;
+                GUI.DrawTexture(new Rect(x - 2.5f, y - 2.5f, 5f, 5f), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                GUI.DrawTexture(new Rect(x - 1.5f, y - 1.5f, 3f, 3f), Texture2D.whiteTexture);
+            }
+            GUI.color = previous;
+        }
+
+        // The rectangle or lasso being drawn, as a dotted line on the screen.
+        private void DrawSelectingShape()
+        {
+            List<Vector2> polygon = SelectingPolygon(Input.mousePosition);
+            Color previous = GUI.color;
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                Vector2 a = polygon[i];
+                Vector2 b = polygon[(i + 1) % polygon.Count];
+                int steps = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(a, b) / LinePreviewSpacing));
+                for (int k = 0; k < steps; k++)
+                {
+                    Vector2 p = Vector2.Lerp(a, b, (float)k / steps);
+                    float y = Screen.height - p.y;
+                    GUI.color = Color.black;
+                    GUI.DrawTexture(new Rect(p.x - 2f, y - 2f, 4f, 4f), Texture2D.whiteTexture);
+                    GUI.color = Color.white;
+                    GUI.DrawTexture(new Rect(p.x - 1f, y - 1f, 2f, 2f), Texture2D.whiteTexture);
+                }
+            }
+            GUI.color = previous;
         }
 
         // Dots along the screen line from the start point to the mouse, in the colour of the selected layer.
@@ -699,7 +899,7 @@ namespace VesselPainter.Paint
 
         // Area fill tool: fills the connected surface under the mouse with the selected layer, as one undo step. With mirror
         // mode on, the same surface of each symmetry counterpart is filled too, or for a part without counterparts, the
-        // surfaces at the symmetric copies of the click (see SymmetricCopies).
+        // surfaces at the symmetric copies of the click (see SymmetricMaps).
         private void FillAtMouse()
         {
             MeshRenderer renderer;
@@ -710,7 +910,7 @@ namespace VesselPainter.Paint
             }
 
             var filled = new Dictionary<PaintOverlay, HashSet<int>>();
-            FillOn(renderer, point, filled);
+            FillOn(renderer, point, filled, Matrix4x4.identity);
 
             Part part = FlightGlobals.GetPartUpwardsCached(renderer.gameObject);
             if (MirrorMode && part != null)
@@ -723,18 +923,20 @@ namespace VesselPainter.Paint
                         MeshRenderer match = counterpart != null ? RendererAt(counterpart, path) : null;
                         if (match != null)
                         {
-                            FillOn(match, MapToCounterpart(part, counterpart, point), filled);
+                            Matrix4x4 map = CounterpartMap(part, counterpart);
+                            FillOn(match, map.MultiplyPoint3x4(point), filled, map.inverse);
                         }
                     }
                 }
                 else
                 {
-                    foreach (Vector3 copy in SymmetricCopies(part, new[] { point }))
+                    foreach (Matrix4x4 map in SymmetricMaps(part))
                     {
+                        Vector3 copy = map.MultiplyPoint3x4(point);
                         MeshRenderer nearest = NearestRendererOf(part, copy);
                         if (nearest != null)
                         {
-                            FillOn(nearest, copy, filled);
+                            FillOn(nearest, copy, filled, map.inverse);
                         }
                     }
                 }
@@ -744,7 +946,7 @@ namespace VesselPainter.Paint
             CommitUndoStep();
         }
 
-        private void FillOn(MeshRenderer renderer, Vector3 point, Dictionary<PaintOverlay, HashSet<int>> filled)
+        private void FillOn(MeshRenderer renderer, Vector3 point, Dictionary<PaintOverlay, HashSet<int>> filled, Matrix4x4 back)
         {
             PaintOverlay overlay = GetOrCreateOverlay(renderer);
             if (overlay == null)
@@ -760,7 +962,7 @@ namespace VesselPainter.Paint
             }
 
             Color32[] before = overlay.SnapshotTexels();
-            if (overlay.FillRegion(point, PaintChannel, Strength, done) && !undoBefore.ContainsKey(overlay))
+            if (overlay.FillRegion(point, PaintChannel, Strength, done, selection, back) && !undoBefore.ContainsKey(overlay))
             {
                 undoBefore[overlay] = before;
             }
@@ -976,7 +1178,7 @@ namespace VesselPainter.Paint
         // symmetry counterpart of its part.
         private void PaintOnRenderer(MeshRenderer renderer, Vector3[] worldPoints, float paintStrength, bool stroke)
         {
-            PaintOne(renderer, worldPoints, paintStrength, stroke);
+            PaintOne(renderer, worldPoints, paintStrength, stroke, Matrix4x4.identity);
             if (!MirrorMode)
             {
                 return;
@@ -989,7 +1191,7 @@ namespace VesselPainter.Paint
             }
             if (part.symmetryCounterparts == null || part.symmetryCounterparts.Count == 0)
             {
-                PaintSymmetricWithinPart(part, renderer, worldPoints, paintStrength, stroke);
+                PaintSymmetricWithinPart(part, worldPoints, paintStrength, stroke);
                 return;
             }
 
@@ -1002,98 +1204,128 @@ namespace VesselPainter.Paint
                     continue;
                 }
 
-                var mapped = new Vector3[worldPoints.Length];
-                for (int i = 0; i < worldPoints.Length; i++)
-                {
-                    mapped[i] = MapToCounterpart(part, counterpart, worldPoints[i]);
-                }
-                PaintOne(match, mapped, paintStrength, stroke);
+                Matrix4x4 map = CounterpartMap(part, counterpart);
+                PaintOne(match, Apply(map, worldPoints), paintStrength, stroke, map.inverse);
             }
         }
 
         // Mirror mode on a part without symmetry counterparts: the part is painted symmetrically onto itself, following the
-        // editor's symmetry setting (the same one used to place parts):
-        //   Radial, n copies: the stroke is repeated n times around the part's own axis, through its centre.
-        //   Mirror: the stroke is mirrored across a plane through the part's centre: left-right in the SPH,
-        //           front-back in the VAB, taken from the root part's axes.
-        // A copy of the stroke can land on another mesh of the part (some models split left and right), so every mesh of
-        // the part that the copies reach is painted with them.
-        private void PaintSymmetricWithinPart(Part part, MeshRenderer renderer, Vector3[] worldPoints, float paintStrength, bool stroke)
+        // editor's symmetry setting (the same one used to place parts), see SymmetricMaps. A copy of the stroke can land on
+        // another mesh of the part (some models split left and right), so every mesh of the part that it reaches is painted.
+        private void PaintSymmetricWithinPart(Part part, Vector3[] worldPoints, float paintStrength, bool stroke)
         {
-            List<Vector3> copies = SymmetricCopies(part, worldPoints);
-            if (copies.Count == 0)
+            foreach (Matrix4x4 map in SymmetricMaps(part))
             {
-                return;
-            }
-
-            foreach (MeshRenderer candidate in part.GetComponentsInChildren<MeshRenderer>())
-            {
-                if (candidate == null || !candidate.enabled || !candidate.gameObject.activeInHierarchy
-                    || candidate.gameObject.name == PaintOverlay.ObjectName || !MeshPicker.IsReadable(candidate)
-                    || FlightGlobals.GetPartUpwardsCached(candidate.gameObject) != part)
+                Vector3[] copies = Apply(map, worldPoints);
+                Matrix4x4 back = map.inverse;
+                foreach (MeshRenderer candidate in part.GetComponentsInChildren<MeshRenderer>())
                 {
-                    continue;
-                }
-
-                Bounds reach = candidate.bounds;
-                reach.Expand(radius * 2f);
-                var near = new List<Vector3>();
-                foreach (Vector3 copy in copies)
-                {
-                    if (reach.Contains(copy))
+                    if (candidate == null || !candidate.enabled || !candidate.gameObject.activeInHierarchy
+                        || candidate.gameObject.name == PaintOverlay.ObjectName || !MeshPicker.IsReadable(candidate)
+                        || FlightGlobals.GetPartUpwardsCached(candidate.gameObject) != part)
                     {
-                        near.Add(copy);
+                        continue;
                     }
-                }
-                if (near.Count > 0)
-                {
-                    PaintOne(candidate, near.ToArray(), paintStrength, stroke);
+
+                    Bounds reach = candidate.bounds;
+                    reach.Expand(radius * 2f);
+                    var near = new List<Vector3>();
+                    foreach (Vector3 copy in copies)
+                    {
+                        if (reach.Contains(copy))
+                        {
+                            near.Add(copy);
+                        }
+                    }
+                    if (near.Count > 0)
+                    {
+                        PaintOne(candidate, near.ToArray(), paintStrength, stroke, back);
+                    }
                 }
             }
         }
 
-        // The stroke's points copied by the editor's symmetry setting, without the original points.
-        private static List<Vector3> SymmetricCopies(Part part, Vector3[] worldPoints)
+        // The editor's symmetry setting as world-space maps of a part onto itself, without the identity:
+        //   Radial, n copies (1, 2, 3, 4, 6 or 8): turns by 360/n degrees around the part's own axis, through its centre.
+        //   Mirror: a reflection across a plane through the part's centre, left-right in the SPH and front-back in the VAB,
+        //           taken from the root part's axes.
+        private static List<Matrix4x4> SymmetricMaps(Part part)
         {
-            var copies = new List<Vector3>();
+            var maps = new List<Matrix4x4>();
             EditorLogic editor = EditorLogic.fetch;
             Part root = EditorLogic.RootPart;
             if (editor == null || root == null)
             {
-                return copies;
+                return maps;
             }
 
             Vector3 center = part.transform.position;
             if (editor.symmetryMethod == SymmetryMethod.Mirror)
             {
-                if (editor.symmetryMode < 1)
+                if (editor.symmetryMode >= 1) // mirror symmetry is on
                 {
-                    return copies; // mirror symmetry is off
+                    Vector3 normal = EditorDriver.editorFacility == EditorFacility.SPH ? root.transform.right : root.transform.forward;
+                    maps.Add(Reflection(center, normal));
                 }
-
-                Vector3 normal = EditorDriver.editorFacility == EditorFacility.SPH ? root.transform.right : root.transform.forward;
-                foreach (Vector3 point in worldPoints)
-                {
-                    copies.Add(point - 2f * Vector3.Dot(point - center, normal) * normal);
-                }
-                return copies;
+                return maps;
             }
 
-            // Radial: symmetryMode is the number of copies minus one (1, 2, 3, 4, 6 or 8 copies).
+            // Radial: symmetryMode is the number of copies minus one.
             int count = editor.symmetryMode + 1;
             Vector3 axis = part.transform.up;
             for (int k = 1; k < count; k++)
             {
-                Quaternion turn = Quaternion.AngleAxis(360f * k / count, axis);
-                foreach (Vector3 point in worldPoints)
-                {
-                    copies.Add(center + turn * (point - center));
-                }
+                maps.Add(Matrix4x4.Translate(center) * Matrix4x4.Rotate(Quaternion.AngleAxis(360f * k / count, axis)) * Matrix4x4.Translate(-center));
             }
-            return copies;
+            return maps;
         }
 
-        private void PaintOne(MeshRenderer renderer, Vector3[] worldPoints, float paintStrength, bool stroke)
+        // How a point on a part maps to the same point on one of its symmetry counterparts, in world space.
+        //   Mirror symmetry (one counterpart): the two parts are reflections of each other across the plane halfway
+        //   between them, so the point is reflected across that plane, and paint on the outer side stays outside.
+        //   Radial symmetry: the counterparts are rotated copies, so the point keeps its place in the part's own space.
+        private static Matrix4x4 CounterpartMap(Part from, Part to)
+        {
+            if (from.symMethod == SymmetryMethod.Mirror && from.symmetryCounterparts.Count == 1)
+            {
+                Vector3 a = from.transform.position;
+                Vector3 b = to.transform.position;
+                if ((b - a).sqrMagnitude > 1e-8f)
+                {
+                    return Reflection((a + b) * 0.5f, (b - a).normalized);
+                }
+            }
+            return to.transform.localToWorldMatrix * from.transform.worldToLocalMatrix;
+        }
+
+        // Reflection across the plane through a point with a unit normal.
+        private static Matrix4x4 Reflection(Vector3 point, Vector3 normal)
+        {
+            Matrix4x4 m = Matrix4x4.identity;
+            m.m00 = 1f - 2f * normal.x * normal.x;
+            m.m01 = -2f * normal.x * normal.y;
+            m.m02 = -2f * normal.x * normal.z;
+            m.m10 = -2f * normal.y * normal.x;
+            m.m11 = 1f - 2f * normal.y * normal.y;
+            m.m12 = -2f * normal.y * normal.z;
+            m.m20 = -2f * normal.z * normal.x;
+            m.m21 = -2f * normal.z * normal.y;
+            m.m22 = 1f - 2f * normal.z * normal.z;
+            return Matrix4x4.Translate(point) * m * Matrix4x4.Translate(-point);
+        }
+
+        private static Vector3[] Apply(Matrix4x4 map, Vector3[] points)
+        {
+            var mapped = new Vector3[points.Length];
+            for (int i = 0; i < points.Length; i++)
+            {
+                mapped[i] = map.MultiplyPoint3x4(points[i]);
+            }
+            return mapped;
+        }
+
+        // back: from this renderer's points to the side the stroke was made on, where the selection is tested.
+        private void PaintOne(MeshRenderer renderer, Vector3[] worldPoints, float paintStrength, bool stroke, Matrix4x4 back)
         {
             PaintOverlay overlay = GetOrCreateOverlay(renderer);
             if (overlay == null)
@@ -1102,32 +1334,11 @@ namespace VesselPainter.Paint
             }
 
             RememberBeforePaint(overlay);
-            overlay.PaintPath(worldPoints, PaintChannel, radius, paintStrength, stroke, hardness);
+            overlay.PaintPath(worldPoints, PaintChannel, radius, paintStrength, stroke, hardness, selection, back);
             if (stroke)
             {
                 strokeOverlays.Add(overlay);
             }
-        }
-
-        // Where a point on a part lies on one of its symmetry counterparts.
-        //   Mirror symmetry (one counterpart): the two parts are reflections of each other across the plane halfway
-        //   between them, so the point is reflected across that plane, and paint on the outer side stays outside.
-        //   Radial symmetry: the counterparts are rotated copies, so the point keeps its place in the part's own space.
-        private static Vector3 MapToCounterpart(Part from, Part to, Vector3 world)
-        {
-            if (from.symMethod == SymmetryMethod.Mirror && from.symmetryCounterparts.Count == 1)
-            {
-                Vector3 a = from.transform.position;
-                Vector3 b = to.transform.position;
-                Vector3 normal = b - a;
-                if (normal.sqrMagnitude > 1e-8f)
-                {
-                    normal.Normalize();
-                    Vector3 middle = (a + b) * 0.5f;
-                    return world - 2f * Vector3.Dot(world - middle, normal) * normal;
-                }
-            }
-            return to.transform.TransformPoint(from.transform.InverseTransformPoint(world));
         }
 
         // The renderer of a part at a renderer path (see RendererPath), or null.

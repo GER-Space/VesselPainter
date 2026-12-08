@@ -301,7 +301,11 @@ namespace VesselPainter.Paint
         // Otherwise (line): each texel takes its weight from the nearest point in one call.
         // hardness: the part of the radius painted at full strength (0 fades from the centre, 1 is a hard edge); the rest
         // fades out smoothly to the edge.
-        public void PaintPath(Vector3[] worldPoints, int channel, float worldRadius, float strength, bool stroke = false, float hardness = 0.8f)
+        // selection: when set, only texels inside it are painted. selectionMap takes a world point of this mesh to where the
+        // selection is tested: identity, or for a mirror-mode copy the way back to the side the stroke was made on, so the
+        // copy uses the mirrored selection.
+        public void PaintPath(Vector3[] worldPoints, int channel, float worldRadius, float strength, bool stroke = false, float hardness = 0.8f,
+            PaintSelection selection = null, Matrix4x4? selectionMap = null)
         {
             if (channel < 0 || channel > EraseChannel || strength <= 0f || worldRadius <= 0f || worldPoints.Length == 0)
             {
@@ -324,6 +328,7 @@ namespace VesselPainter.Paint
             float radiusSquared = radius * radius;
             Color target = UnitColor(channel);
             bool changed = false;
+            Matrix4x4 toSelection = SelectionMatrix(selectionMap);
 
             for (int t = 0; t < triangles.Length; t += 3)
             {
@@ -340,7 +345,10 @@ namespace VesselPainter.Paint
                     continue;
                 }
 
-                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, radiusSquared, strength, target, stroke, hardness))
+                // With a selection, the triangle's normal tells whether it faces the selection's camera.
+                Vector3 normal = selection != null ? toSelection.MultiplyVector(Vector3.Cross(b - a, c - a)) : Vector3.zero;
+                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, radiusSquared, strength, target, stroke, hardness,
+                    selection, toSelection, normal))
                 {
                     changed = true;
                 }
@@ -382,7 +390,8 @@ namespace VesselPainter.Paint
         // mesh itself is split. The filled texels are grown two texels into unused mask space, so no unpainted lines show
         // at the seams. Triangles in 'filled' are skipped and the filled ones are added, so symmetric copies of one click
         // do not fill the same surface twice. Returns false when nothing was filled.
-        public bool FillRegion(Vector3 worldPoint, int channel, float strength, HashSet<int> filled)
+        public bool FillRegion(Vector3 worldPoint, int channel, float strength, HashSet<int> filled,
+            PaintSelection selection = null, Matrix4x4? selectionMap = null)
         {
             if (channel < 0 || channel > EraseChannel || strength <= 0f || triangles.Length == 0)
             {
@@ -412,16 +421,32 @@ namespace VesselPainter.Paint
 
             Color target = UnitColor(channel);
             var painted = new bool[MaskSize * MaskSize];
+            Matrix4x4 toSelection = SelectionMatrix(selectionMap);
+            bool any = false;
             foreach (int t in region)
             {
-                Rasterize(uv1[triangles[t * 3]], uv1[triangles[t * 3 + 1]], uv1[triangles[t * 3 + 2]], delegate (int index)
+                Vector3 a = vertices[triangles[t * 3]];
+                Vector3 b = vertices[triangles[t * 3 + 1]];
+                Vector3 c = vertices[triangles[t * 3 + 2]];
+                Vector3 normal = selection != null ? toSelection.MultiplyVector(Vector3.Cross(b - a, c - a)) : Vector3.zero;
+                Rasterize(uv1[triangles[t * 3]], uv1[triangles[t * 3 + 1]], uv1[triangles[t * 3 + 2]], delegate (int index, float l0, float l1, float l2)
                 {
-                    if (!painted[index])
+                    if (painted[index])
                     {
-                        painted[index] = true;
-                        texels[index] = Blend(texels[index], target, strength);
+                        return;
                     }
+                    if (selection != null && !selection.Contains(toSelection.MultiplyPoint3x4(a * l0 + b * l1 + c * l2), normal))
+                    {
+                        return;
+                    }
+                    painted[index] = true;
+                    texels[index] = Blend(texels[index], target, strength);
+                    any = true;
                 });
+            }
+            if (!any)
+            {
+                return false;
             }
             Dilate(painted, Covered(layout), 2);
 
@@ -429,6 +454,13 @@ namespace VesselPainter.Paint
             mask.Apply(false);
             Dirty = true;
             return true;
+        }
+
+        // From the mesh's own space to the space the selection is tested in (world, or mapped back for a mirror copy).
+        private Matrix4x4 SelectionMatrix(Matrix4x4? selectionMap)
+        {
+            Matrix4x4 localToWorld = Source.transform.localToWorldMatrix;
+            return selectionMap.HasValue ? selectionMap.Value * localToWorld : localToWorld;
         }
 
         // Distance from a world point to the surface of a renderer's mesh, in metres. Uses the cached layout, so no overlay
@@ -600,14 +632,14 @@ namespace VesselPainter.Paint
             Vector2[] uv = layout.Uv1;
             for (int t = 0; t < tris.Length; t += 3)
             {
-                Rasterize(uv[tris[t]], uv[tris[t + 1]], uv[tris[t + 2]], delegate (int index) { covered[index] = true; });
+                Rasterize(uv[tris[t]], uv[tris[t + 1]], uv[tris[t + 2]], delegate (int index, float l0, float l1, float l2) { covered[index] = true; });
             }
             layout.Covered = covered;
             return covered;
         }
 
-        // Calls texel for every mask texel whose centre lies inside a UV triangle.
-        private static void Rasterize(Vector2 ua, Vector2 ub, Vector2 uc, System.Action<int> texel)
+        // Calls texel for every mask texel whose centre lies inside a UV triangle, with its barycentric coordinates.
+        private static void Rasterize(Vector2 ua, Vector2 ub, Vector2 uc, System.Action<int, float, float, float> texel)
         {
             float denom = (ub.x - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (ub.y - ua.y);
             if (Mathf.Abs(denom) < 1e-12f)
@@ -630,7 +662,7 @@ namespace VesselPainter.Paint
                     float l2 = ((ub.x - ua.x) * (v - ua.y) - (u - ua.x) * (ub.y - ua.y)) / denom;
                     if (l1 >= inside && l2 >= inside && 1f - l1 - l2 >= inside)
                     {
-                        texel(y * MaskSize + x);
+                        texel(y * MaskSize + x, 1f - l1 - l2, l1, l2);
                     }
                 }
             }
@@ -765,7 +797,8 @@ namespace VesselPainter.Paint
 
         // Paints the texels of one triangle that lie inside its UV area and inside the brush.
         private bool PaintTriangle(Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc,
-            Vector3[] centers, float radiusSquared, float strength, Color target, bool stroke, float hardness)
+            Vector3[] centers, float radiusSquared, float strength, Color target, bool stroke, float hardness,
+            PaintSelection selection, Matrix4x4 toSelection, Vector3 selectionNormal)
         {
             float denom = (ub.x - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (ub.y - ua.y);
             if (Mathf.Abs(denom) < 1e-12f)
@@ -814,6 +847,10 @@ namespace VesselPainter.Paint
                         }
                     }
                     if (nearest >= radiusSquared)
+                    {
+                        continue;
+                    }
+                    if (selection != null && !selection.Contains(toSelection.MultiplyPoint3x4(position), selectionNormal))
                     {
                         continue;
                     }
