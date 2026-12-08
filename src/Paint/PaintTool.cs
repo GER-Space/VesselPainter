@@ -539,7 +539,6 @@ namespace VesselPainter.Paint
                 PaintCache.TryLoadMask(overlay);
             }
             overlays[target] = overlay;
-            Log.UserInfo("overlay for " + target.gameObject.name + ": " + overlay.Describe());
             return overlay;
         }
 
@@ -580,7 +579,6 @@ namespace VesselPainter.Paint
             if (any)
             {
                 PaintCache.SavePalette(palette);
-                Log.UserInfo("save: masks written for craft " + (EditorLogic.fetch != null && EditorLogic.fetch.ship != null ? EditorLogic.fetch.ship.persistentId : 0u));
 
                 uint craftId;
                 if (TryCurrentCraft(out craftId))
@@ -612,7 +610,6 @@ namespace VesselPainter.Paint
 
             var restored = new List<PaintOverlay>();
             List<Part> parts = EditorLogic.fetch.ship.Parts;
-            Log.UserInfo("restore: craft " + craftId + ", " + parts.Count + " parts in the craft");
             for (int index = 0; index < parts.Count; index++)
             {
                 Part part = parts[index];
@@ -630,7 +627,6 @@ namespace VesselPainter.Paint
                     }
 
                     bool cached = PaintCache.HasMask(craftId, key, RendererPath(renderer, part));
-                    Log.UserInfo("restore: part " + key + " renderer " + RendererPath(renderer, part) + " cached " + cached);
                     if (cached)
                     {
                         PaintOverlay restoredOverlay = GetOrCreateOverlay(renderer);
@@ -656,7 +652,6 @@ namespace VesselPainter.Paint
                     overlay.Refresh(palette);
                 }
             }
-            Log.UserInfo("restore: refreshed " + restored.Count + " overlays");
         }
 
         private static void SetPaintLock(bool locked)

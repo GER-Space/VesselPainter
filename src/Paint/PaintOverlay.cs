@@ -189,17 +189,6 @@ namespace VesselPainter.Paint
             }
         }
 
-        // Diagnostic: whether the overlay can be drawn.
-        public string Describe()
-        {
-            MeshRenderer r = overlayObject != null ? overlayObject.GetComponent<MeshRenderer>() : null;
-            return "overlay active " + (overlayObject != null && overlayObject.activeInHierarchy)
-                + ", renderer enabled " + (r != null && r.enabled)
-                + ", shader " + (material != null && material.shader != null ? material.shader.name : "none")
-                + ", source enabled " + (Source != null && Source.enabled)
-                + ", source active " + (Source != null && Source.gameObject.activeInHierarchy);
-        }
-
         public byte[] EncodeMask()
         {
             return mask.EncodeToPNG();
@@ -222,15 +211,6 @@ namespace VesselPainter.Paint
             mask.SetPixels32(texels);
             mask.Apply(false);
 
-            int painted = 0;
-            foreach (Color32 c in texels)
-            {
-                if (c.a != 0 || c.r != 0 || c.g != 0 || c.b != 0)
-                {
-                    painted++;
-                }
-            }
-            Log.UserInfo("mask load: " + MaskSize + "x" + MaskSize + ", " + painted + " texels with paint, png " + png.Length + " bytes");
             Dirty = false;
         }
 
