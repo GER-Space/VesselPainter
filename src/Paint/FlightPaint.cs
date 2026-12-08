@@ -15,16 +15,16 @@ namespace VesselPainter.Paint
         }
     }
 
-    // Applies paint to vessels as they load in flight, and records the craft's part keys in the editor so a launch
-    // can copy its paint.
+    // Applies paint to vessels in flight. A launch copies the craft's paint from the editor cache into flight folders kept
+    // by part persistentId, which a saved game keeps, so the paint is found again when the game is loaded.
     internal class FlightPaintHandler
     {
         private static FlightPaintHandler instance;
 
-        // Set in the editor when the craft is saved or changed: each part's persistentId mapped to its paint key, and the
-        // craft's id. A launch creates new Part objects, so the parts are matched by persistentId instead.
-        private readonly Dictionary<uint, string> editorKeys = new Dictionary<uint, string>();
-        private uint editorCraftId;
+        // Set when the editor switches to flight with a craft, which is a launch. The next vessel created in flight with
+        // parts is that craft's vessel; its parts carry the craft's craftIDs, which give the paint keys in the cache.
+        private bool launchPending;
+        private uint launchCraftId;
 
         // Overlays created in flight, by renderer. Entries for renderers that no longer exist are removed.
         private readonly Dictionary<MeshRenderer, PaintOverlay> flightOverlays = new Dictionary<MeshRenderer, PaintOverlay>();
@@ -41,31 +41,23 @@ namespace VesselPainter.Paint
             }
 
             instance = new FlightPaintHandler();
-            // A launch saves the craft first (Auto-Saved Ship.craft), so the save event also records the part keys.
-            // A craft that is only loaded and launched does not fire the ship-modified event.
-            GameEvents.onEditorShipModified.Add(instance.OnEditorShipModified);
-            GameEvents.onAboutToSaveShip.Add(instance.OnEditorShipModified);
+            GameEvents.onGameSceneLoadRequested.Add(instance.OnSceneLoadRequested);
             // A launch creates its vessel without loading it (Vessel.Initialize), so both events are needed.
             GameEvents.onVesselCreate.Add(instance.OnVesselCreated);
             GameEvents.onVesselLoaded.Add(instance.OnVesselLoaded);
         }
 
-        private void OnEditorShipModified(ShipConstruct ship)
+        private void OnSceneLoadRequested(GameScenes scene)
         {
-            if (!HighLogic.LoadedSceneIsEditor || ship == null)
+            if (HighLogic.LoadedSceneIsEditor && scene == GameScenes.FLIGHT && EditorLogic.fetch != null && EditorLogic.fetch.ship != null)
             {
-                return;
+                launchPending = true;
+                launchCraftId = EditorLogic.fetch.ship.persistentId;
+                Log.UserInfo("flight: launch of craft " + launchCraftId + " requested");
             }
-
-            editorKeys.Clear();
-            editorCraftId = ship.persistentId;
-            List<Part> parts = ship.Parts;
-            for (int i = 0; i < parts.Count; i++)
+            else
             {
-                if (parts[i] != null)
-                {
-                    editorKeys[parts[i].persistentId] = PaintTool.PartKey(i, parts[i]);
-                }
+                launchPending = false;
             }
         }
 
@@ -81,56 +73,51 @@ namespace VesselPainter.Paint
 
         private void Handle(Vessel vessel, string how)
         {
-            if (vessel == null || !HighLogic.LoadedSceneIsFlight)
+            // A vessel loaded from a saved game is created before its parts exist; its paint is applied when it loads.
+            if (vessel == null || !HighLogic.LoadedSceneIsFlight || vessel.parts == null || vessel.parts.Count == 0)
             {
                 return;
             }
 
-            Log.UserInfo("flight: vessel " + vessel.vesselName + " " + vessel.persistentId + " " + how + ", " + (vessel.parts == null ? 0 : vessel.parts.Count) + " parts");
-            CopyLaunchPaint(vessel);
+            Log.UserInfo("flight: vessel " + vessel.vesselName + " " + vessel.persistentId + " " + how + ", " + vessel.parts.Count + " parts");
+            if (launchPending && how == "created")
+            {
+                launchPending = false;
+                CopyLaunchPaint(vessel, launchCraftId);
+            }
             RestoreVessel(vessel);
         }
 
-        // Copies the paint of the craft in the editor into the flight folders, if this vessel is that craft's launch.
-        private void CopyLaunchPaint(Vessel vessel)
+        // Copies the craft's paint from the editor cache into the flight folders of the launched vessel's parts.
+        private void CopyLaunchPaint(Vessel vessel, uint craftId)
         {
-            if (editorKeys.Count == 0 || vessel.parts.Count == 0)
-            {
-                return;
-            }
-
-            int matched = 0;
-            foreach (Part part in vessel.parts)
-            {
-                if (part != null && editorKeys.ContainsKey(part.persistentId))
-                {
-                    matched++;
-                }
-            }
-            Log.UserInfo("flight: launch check, " + vessel.parts.Count + " flight parts, " + editorKeys.Count + " editor parts, " + matched + " matched by id");
-            if (matched == 0)
-            {
-                return;
-            }
-
             int copied = 0;
+            int paintedParts = 0;
             foreach (Part part in vessel.parts)
             {
-                string key;
-                if (part == null || !editorKeys.TryGetValue(part.persistentId, out key))
+                if (part == null)
                 {
                     continue;
                 }
 
+                // A folder left by an earlier vessel whose part had the same persistentId must not paint this part.
+                string partFolder = PaintCache.FlightPartFolder(part.persistentId);
+                if (Directory.Exists(partFolder))
+                {
+                    Directory.Delete(partFolder, true);
+                }
+
+                string key = PaintTool.PartKey(part);
+                bool painted = false;
                 foreach (MeshRenderer renderer in part.GetComponentsInChildren<MeshRenderer>())
                 {
-                    if (renderer == null)
+                    if (renderer == null || renderer.gameObject.name == PaintOverlay.ObjectName)
                     {
                         continue;
                     }
 
                     string rendererPath = PaintTool.RendererPath(renderer, part);
-                    string source = PaintCache.MaskPath(editorCraftId, key, rendererPath);
+                    string source = PaintCache.MaskPath(craftId, key, rendererPath);
                     if (!File.Exists(source))
                     {
                         continue;
@@ -140,11 +127,16 @@ namespace VesselPainter.Paint
                     Directory.CreateDirectory(Path.GetDirectoryName(target));
                     File.Copy(source, target, true);
                     copied++;
+                    painted = true;
+                }
+                if (painted)
+                {
+                    paintedParts++;
                 }
             }
 
-            editorKeys.Clear();
-            Log.UserInfo("flight: copied " + copied + " paint masks for a launch of craft " + vessel.persistentId);
+            Log.UserInfo("flight: launch of craft " + craftId + " as " + vessel.vesselName + ": copied " + copied + " paint masks on "
+                + paintedParts + " parts (cache folder exists " + Directory.Exists(PaintCache.CraftFolder(craftId)) + ")");
         }
 
         // Puts the flight paint back on every renderer of the vessel that has a flight mask.

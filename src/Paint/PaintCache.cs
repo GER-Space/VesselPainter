@@ -7,8 +7,8 @@ using UnityEngine;
 namespace VesselPainter.Paint
 {
     // Paint is kept outside the craft file, in GameData/VesselPainter/PluginData/Cache/<craft persistentId>/.
-    // Each mask is a PNG named <part key>@<renderer path>.png. A part key is its position in the craft and its part name,
-    // because part persistentIds change while the editor is open. The four layer colours are kept in palette.txt.
+    // Each mask is a PNG named <part key>@<renderer path>.png. A part key is the part's craftID and its part name
+    // (see PaintTool.PartKey), because part persistentIds change while the editor is open. The four layer colours are kept in palette.txt.
     // At most VesselPainterSettings.MaxCachedCrafts craft folders are kept; the least recently used ones are removed first.
     public static class PaintCache
     {
@@ -32,9 +32,14 @@ namespace VesselPainter.Paint
 
         // Paint of a vessel in flight: copied when the craft launches, kept by the flight part's persistentId,
         // so it is found again when a saved game is loaded. Lives in Cache/Flight/<part persistentId>/.
+        public static string FlightPartFolder(uint partId)
+        {
+            return Path.Combine(Path.Combine(Folder, "Flight"), partId.ToString(CultureInfo.InvariantCulture));
+        }
+
         public static string FlightMaskPath(uint partId, string rendererPath)
         {
-            return Path.Combine(Folder, "Flight", partId.ToString(CultureInfo.InvariantCulture), Sanitize(rendererPath) + ".png");
+            return Path.Combine(FlightPartFolder(partId), Sanitize(rendererPath) + ".png");
         }
 
         public static bool HasMask(uint craftId, string partKey, string rendererPath)

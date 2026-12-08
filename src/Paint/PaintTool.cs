@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using KSP.UI.Screens;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using VesselPainter.UI;
 
 namespace VesselPainter.Paint
@@ -76,6 +77,10 @@ namespace VesselPainter.Paint
         private void Start()
         {
             GameEvents.onEditorLoad.Add(OnEditorLoad);
+            GameEvents.onEditorUndo.Add(OnEditorUndoRedo);
+            GameEvents.onEditorRedo.Add(OnEditorUndoRedo);
+            GameEvents.onEditorShipModified.Add(OnEditorShipModified);
+            GameEvents.onEditorPartEvent.Add(OnEditorPartEvent);
             RestoreFromCache();
         }
 
@@ -99,8 +104,126 @@ namespace VesselPainter.Paint
             RestoreFromCache();
         }
 
+        // KSP's undo and redo (outside paint mode) rebuild the craft from a saved copy, with new parts. The parts keep
+        // their craftID, so their paint is found again in the cache. Our own undo steps refer to the old parts.
+        private void OnEditorUndoRedo(ShipConstruct ship)
+        {
+            undoSteps.Clear();
+            undoBefore.Clear();
+            RestoreFromCache();
+        }
+
+        private void OnEditorShipModified(ShipConstruct ship)
+        {
+            if (EditorLogic.RootPart != null)
+            {
+                AdoptCopiedOverlays(EditorLogic.RootPart);
+            }
+        }
+
+        private void OnEditorPartEvent(ConstructionEventType type, Part part)
+        {
+            if (part == null)
+            {
+                return;
+            }
+
+            if (type == ConstructionEventType.PartCopied || type == ConstructionEventType.PartCreated
+                || type == ConstructionEventType.PartAttached || type == ConstructionEventType.PartDropped)
+            {
+                AdoptCopiedOverlays(part);
+                foreach (Part counterpart in part.symmetryCounterparts)
+                {
+                    if (counterpart != null)
+                    {
+                        AdoptCopiedOverlays(counterpart);
+                    }
+                }
+            }
+        }
+
+        // KSP copies parts (Alt-click, symmetry) with Instantiate, which also copies our overlay objects. Such a copy is
+        // not tracked and still draws the original's mask, so painting one part would change both. Each copy is
+        // replaced by a tracked overlay of its own that starts with the original's paint.
+        private void AdoptCopiedOverlays(Part part)
+        {
+            int adopted = 0;
+            foreach (MeshRenderer renderer in part.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (renderer == null || renderer.gameObject.name != PaintOverlay.ObjectName)
+                {
+                    continue;
+                }
+
+                Transform parent = renderer.transform.parent;
+                MeshRenderer source = parent != null ? parent.GetComponent<MeshRenderer>() : null;
+                PaintOverlay tracked;
+                if (source != null && overlays.TryGetValue(source, out tracked) && tracked != null && tracked.OverlayObject == renderer.gameObject)
+                {
+                    continue;
+                }
+
+                PaintOverlay original = FindOverlayByMaterial(renderer.sharedMaterial);
+                renderer.gameObject.name = PaintOverlay.ObjectName + "Removed";
+                Destroy(renderer.gameObject);
+                if (source == null || original == null)
+                {
+                    continue;
+                }
+
+                PaintOverlay copy = GetOrCreateOverlay(source);
+                if (copy != null && copy != original)
+                {
+                    copy.CopyTexelsFrom(original);
+                    adopted++;
+                }
+            }
+
+            if (adopted > 0)
+            {
+                SaveDirty();
+            }
+        }
+
+        private PaintOverlay FindOverlayByMaterial(Material material)
+        {
+            if (material == null)
+            {
+                return null;
+            }
+
+            foreach (PaintOverlay overlay in overlays.Values)
+            {
+                if (overlay != null && overlay.Material == material)
+                {
+                    return overlay;
+                }
+            }
+            return null;
+        }
+
+        // True while the player types in a text field: KSP's own fields (craft name, search) or the colour window.
+        // The paint shortcuts must not react to those keys.
+        private bool IsTyping()
+        {
+            if (picker.IsOpen && GUIUtility.keyboardControl != 0)
+            {
+                return true;
+            }
+
+            EventSystem events = EventSystem.current;
+            GameObject selected = events != null ? events.currentSelectedGameObject : null;
+            return selected != null && (selected.GetComponent("TMP_InputField") != null || selected.GetComponent("InputField") != null);
+        }
+
         private void Update()
         {
+            if (IsTyping())
+            {
+                EndStroke();
+                return;
+            }
+
             if (Input.GetKeyDown(KeyCode.P))
             {
                 paintMode = !paintMode;
@@ -567,7 +690,7 @@ namespace VesselPainter.Paint
             if (part != null && TryCurrentCraft(out craftId))
             {
                 overlay.CraftId = craftId;
-                overlay.PartKey = PartKey(EditorLogic.fetch.ship.Parts.IndexOf(part), part);
+                overlay.PartKey = PartKey(part);
                 overlay.RendererPath = RendererPath(target, part);
                 PaintCache.TryLoadMask(overlay);
             }
@@ -575,11 +698,13 @@ namespace VesselPainter.Paint
             return overlay;
         }
 
-        // A part's key in the paint cache: its position in the craft and its part name. Stable across loads of the craft,
-        // unlike its persistentId, which changes while the editor is open.
-        internal static string PartKey(int index, Part part)
+        // A part's key in the paint cache: its craftID (the number after the part name in the craft file) and its part
+        // name. KSP reads the craftID from the craft file on every load, keeps it when other parts are added or removed,
+        // and gives copied and new parts a new one. A launched vessel is built from the same craft data, so its parts have
+        // the same craftIDs. The persistentId is not used, because KSP changes it while the editor is open.
+        internal static string PartKey(Part part)
         {
-            return index + "@" + part.partName;
+            return part.craftID + "@" + part.partName;
         }
 
         // The path of a renderer inside its part, used as its key in the paint cache.
@@ -642,16 +767,14 @@ namespace VesselPainter.Paint
             }
 
             var restored = new List<PaintOverlay>();
-            List<Part> parts = EditorLogic.fetch.ship.Parts;
-            for (int index = 0; index < parts.Count; index++)
+            foreach (Part part in EditorLogic.fetch.ship.Parts)
             {
-                Part part = parts[index];
                 if (part == null)
                 {
                     continue;
                 }
 
-                string key = PartKey(index, part);
+                string key = PartKey(part);
                 foreach (MeshRenderer renderer in part.GetComponentsInChildren<MeshRenderer>())
                 {
                     if (renderer == null || renderer.gameObject.name == PaintOverlay.ObjectName || !MeshPicker.IsReadable(renderer))
@@ -702,6 +825,10 @@ namespace VesselPainter.Paint
         private void OnDestroy()
         {
             GameEvents.onEditorLoad.Remove(OnEditorLoad);
+            GameEvents.onEditorUndo.Remove(OnEditorUndoRedo);
+            GameEvents.onEditorRedo.Remove(OnEditorUndoRedo);
+            GameEvents.onEditorShipModified.Remove(OnEditorShipModified);
+            GameEvents.onEditorPartEvent.Remove(OnEditorPartEvent);
             SaveDirty();
             SetPaintLock(false);
             foreach (PaintOverlay overlay in overlays.Values)

@@ -39,6 +39,11 @@ namespace VesselPainter.Paint
         // True when the mask has changed since it was last saved.
         public bool Dirty { get; private set; }
 
+        // The overlay's own object and material. KSP copies a part with Instantiate, which copies the overlay object
+        // too; the copy still uses this material, which is how the copy is traced back to this overlay.
+        public GameObject OverlayObject { get { return overlayObject; } }
+        public Material Material { get { return material; } }
+
         public PaintOverlay(MeshRenderer source, Shader shader, Color[] palette)
         {
             Source = source;
@@ -199,6 +204,18 @@ namespace VesselPainter.Paint
             mask.SetPixels32(texels);
             mask.Apply(false);
             Dirty = true;
+        }
+
+        // Takes the paint of another overlay, for a part copied in the editor. Both use the same UV layout, because the
+        // copy has the same mesh.
+        public void CopyTexelsFrom(PaintOverlay other)
+        {
+            if (other == null || other.texels == null || other.texels.Length != texels.Length)
+            {
+                return;
+            }
+
+            RestoreTexels(other.texels);
         }
 
         public byte[] EncodeMask()
