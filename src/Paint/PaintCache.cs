@@ -15,6 +15,8 @@ namespace VesselPainter.Paint
     {
         private const string RelativeFolder = "GameData/VesselPainter/PluginData/Cache";
         private const string PaletteFile = "palette.txt";
+        // Name of the craft file the paint in a craft folder belongs to, used to tell a copy saved under a new name.
+        private const string CraftNameFile = "craft.txt";
 
         public static string Folder
         {
@@ -66,6 +68,43 @@ namespace VesselPainter.Paint
 
             overlay.LoadMask(File.ReadAllBytes(path));
             return true;
+        }
+
+        public static string ReadCraftName(uint craftId)
+        {
+            string path = Path.Combine(CraftFolder(craftId), CraftNameFile);
+            return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+        }
+
+        public static void WriteCraftName(uint craftId, string name)
+        {
+            string folder = CraftFolder(craftId);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, CraftNameFile), name);
+        }
+
+        // Copies a craft's masks and palette to another craft id, for a craft saved as a copy under a new name.
+        public static int CopyCraft(uint fromCraftId, uint toCraftId)
+        {
+            string from = CraftFolder(fromCraftId);
+            string to = CraftFolder(toCraftId);
+            if (!Directory.Exists(from))
+            {
+                return 0;
+            }
+
+            Directory.CreateDirectory(to);
+            int copied = 0;
+            foreach (string file in Directory.GetFiles(from))
+            {
+                if (Path.GetFileName(file) == CraftNameFile)
+                {
+                    continue;
+                }
+                File.Copy(file, Path.Combine(to, Path.GetFileName(file)), true);
+                copied++;
+            }
+            return copied;
         }
 
         // Marks a craft as used now, so it is the last to be removed.

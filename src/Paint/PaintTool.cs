@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using KSP.UI.Screens;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -82,6 +83,7 @@ namespace VesselPainter.Paint
             GameEvents.onEditorShipModified.Add(OnEditorShipModified);
             GameEvents.onEditorPartEvent.Add(OnEditorPartEvent);
             GameEvents.onEditorRestart.Add(OnEditorRestart);
+            GameEvents.onAboutToSaveShip.Add(OnAboutToSaveShip);
             RestoreFromCache();
         }
 
@@ -100,6 +102,7 @@ namespace VesselPainter.Paint
 
         private void OnEditorLoad(ShipConstruct ship, CraftBrowserDialog.LoadType type)
         {
+            splitFromId = 0;
             undoSteps.Clear();
             undoBefore.Clear();
             RestoreFromCache();
@@ -109,9 +112,71 @@ namespace VesselPainter.Paint
         // their craftID, so their paint is found again in the cache. Our own undo steps refer to the old parts.
         private void OnEditorUndoRedo(ShipConstruct ship)
         {
+            // KSP's undo may bring back the craft id from before the craft was saved as a copy; keep the copy's id.
+            if (splitFromId != 0 && ship != null && ship.persistentId == splitFromId)
+            {
+                ship.persistentId = splitToId;
+            }
             undoSteps.Clear();
             undoBefore.Clear();
             RestoreFromCache();
+        }
+
+        // Set when the craft was saved as a copy under a new name: its old craft id and the new one it got.
+        private uint splitFromId;
+        private uint splitToId;
+
+        // KSP has no "Save As": a craft saved under a new name keeps its craft id, so both files would share one paint
+        // folder. This runs before KSP writes the craft id into the craft data. When the name differs from the one the
+        // paint belongs to and that craft file still exists, the craft is a copy: it gets a new craft id and a copy of
+        // the paint. When the old file is gone, it was a rename and only the recorded name changes.
+        // KSP also builds the craft data after every change (with the name field's text), so a renamed craft can split
+        // before it is saved; its paint is copied either way.
+        private void OnAboutToSaveShip(ShipConstruct ship)
+        {
+            if (!HighLogic.LoadedSceneIsEditor || EditorLogic.fetch == null || ship == null || ship != EditorLogic.fetch.ship || ship.persistentId == 0)
+            {
+                return;
+            }
+
+            uint oldId = ship.persistentId;
+            if (!Directory.Exists(PaintCache.CraftFolder(oldId)))
+            {
+                return;
+            }
+
+            string name = KSPUtil.SanitizeString(ship.shipName, '_', false);
+            if (string.IsNullOrEmpty(name))
+            {
+                return;
+            }
+
+            string recorded = PaintCache.ReadCraftName(oldId);
+            if (recorded == name)
+            {
+                return;
+            }
+            if (recorded == null || !File.Exists(ShipConstruction.GetSavePath(recorded)))
+            {
+                PaintCache.WriteCraftName(oldId, name);
+                return;
+            }
+
+            SaveDirty();
+            uint newId = FlightGlobals.GetUniquepersistentId();
+            ship.persistentId = newId;
+            int copied = PaintCache.CopyCraft(oldId, newId);
+            PaintCache.WriteCraftName(newId, name);
+            foreach (PaintOverlay overlay in overlays.Values)
+            {
+                if (overlay != null && overlay.CraftId == oldId)
+                {
+                    overlay.CraftId = newId;
+                }
+            }
+            splitFromId = oldId;
+            splitToId = newId;
+            Log.UserInfo("craft " + recorded + " saved as " + name + ": new craft id " + newId + ", " + copied + " paint files copied");
         }
 
         private void OnEditorShipModified(ShipConstruct ship)
@@ -125,6 +190,7 @@ namespace VesselPainter.Paint
         // A new craft: the old parts are destroyed at the end of this frame, so their overlays are removed after it.
         private void OnEditorRestart()
         {
+            splitFromId = 0;
             undoSteps.Clear();
             undoBefore.Clear();
             StartCoroutine(PruneAfterFrame());
@@ -919,6 +985,7 @@ namespace VesselPainter.Paint
             GameEvents.onEditorShipModified.Remove(OnEditorShipModified);
             GameEvents.onEditorPartEvent.Remove(OnEditorPartEvent);
             GameEvents.onEditorRestart.Remove(OnEditorRestart);
+            GameEvents.onAboutToSaveShip.Remove(OnAboutToSaveShip);
             SaveDirty();
             SetPaintLock(false);
             foreach (PaintOverlay overlay in overlays.Values)
