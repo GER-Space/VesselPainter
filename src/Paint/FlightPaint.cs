@@ -42,6 +42,8 @@ namespace VesselPainter.Paint
 
             instance = new FlightPaintHandler();
             GameEvents.onEditorShipModified.Add(instance.OnEditorShipModified);
+            // A launch creates its vessel without loading it (Vessel.Initialize), so both events are needed.
+            GameEvents.onVesselCreate.Add(instance.OnVesselCreated);
             GameEvents.onVesselLoaded.Add(instance.OnVesselLoaded);
         }
 
@@ -64,14 +66,24 @@ namespace VesselPainter.Paint
             }
         }
 
+        private void OnVesselCreated(Vessel vessel)
+        {
+            Handle(vessel, "created");
+        }
+
         private void OnVesselLoaded(Vessel vessel)
+        {
+            Handle(vessel, "loaded");
+        }
+
+        private void Handle(Vessel vessel, string how)
         {
             if (vessel == null || !HighLogic.LoadedSceneIsFlight)
             {
                 return;
             }
 
-            Log.UserInfo("flight: vessel " + vessel.vesselName + " " + vessel.persistentId + " loaded");
+            Log.UserInfo("flight: vessel " + vessel.vesselName + " " + vessel.persistentId + " " + how + ", " + (vessel.parts == null ? 0 : vessel.parts.Count) + " parts");
             CopyLaunchPaint(vessel);
             RestoreVessel(vessel);
         }
