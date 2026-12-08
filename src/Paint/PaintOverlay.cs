@@ -93,6 +93,19 @@ namespace VesselPainter.Paint
             SetPalette(palette);
         }
 
+        // Sends the current pixels and palette to the GPU again. Used after a restore, once the part is set up.
+        public void Refresh(Color[] palette)
+        {
+            if (mask == null || texels == null)
+            {
+                return;
+            }
+
+            SetPalette(palette);
+            mask.SetPixels32(texels);
+            mask.Apply(false);
+        }
+
         public void SetPalette(Color[] palette)
         {
             material.SetColor("_Color0", palette[0]);

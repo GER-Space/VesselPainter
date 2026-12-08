@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using KSP.UI.Screens;
 using UnityEngine;
@@ -604,6 +605,7 @@ namespace VesselPainter.Paint
                 return;
             }
 
+            var restored = new List<PaintOverlay>();
             foreach (Part part in EditorLogic.fetch.ship.Parts)
             {
                 if (part == null || !ids.Contains(part.persistentId))
@@ -622,10 +624,30 @@ namespace VesselPainter.Paint
                     Log.UserInfo("restore: part " + part.persistentId + " renderer " + RendererPath(renderer, part) + " cached " + cached);
                     if (cached)
                     {
-                        GetOrCreateOverlay(renderer);
+                        PaintOverlay restoredOverlay = GetOrCreateOverlay(renderer);
+                        if (restoredOverlay != null)
+                        {
+                            restored.Add(restoredOverlay);
+                        }
                     }
                 }
             }
+
+            StartCoroutine(RefreshRestored(restored));
+        }
+
+        // Re-sends the restored masks at the end of the frame, after the parts are set up.
+        private IEnumerator RefreshRestored(List<PaintOverlay> restored)
+        {
+            yield return new WaitForEndOfFrame();
+            foreach (PaintOverlay overlay in restored)
+            {
+                if (overlay != null)
+                {
+                    overlay.Refresh(palette);
+                }
+            }
+            Log.UserInfo("restore: refreshed " + restored.Count + " overlays");
         }
 
         private static void SetPaintLock(bool locked)
