@@ -39,8 +39,14 @@ namespace VesselPainter.Paint
         private const float DefaultHardness = 0.8f;
 
         // Line mode samples the screen between the two clicks this many pixels apart.
+        // At most this many pixels apart, closer for brushes that are small on the screen (see LineSpacingPixels).
         private const float LineSampleSpacing = 4f;
-        private const int MaxLineSamples = 400;
+        private const int MaxLineSamples = 3000;
+        // Brush points along a line or stroke are filled in on each mesh so they are at most this part of the radius
+        // apart: thin shapes (line, dots) need them closer to overlap. Gaps wider than LineMaxGap radii are not bridged.
+        private const float ThinShapeStep = 0.1f;
+        private const float ShapeStep = 0.25f;
+        private const float LineMaxGap = 3f;
         // Spacing of the dots in the line preview, in pixels.
         private const float LinePreviewSpacing = 6f;
 
@@ -170,7 +176,7 @@ namespace VesselPainter.Paint
             }
 
             Transform view = EditorCamera.Instance.cam.transform;
-            Quaternion turn = Quaternion.AngleAxis(-(angle + lineAngle), view.forward);
+            Quaternion turn = Quaternion.AngleAxis(lineAngle - angle, view.forward);
             right = turn * view.right;
             up = turn * view.up;
         }
@@ -1325,7 +1331,7 @@ namespace VesselPainter.Paint
         private void PaintScreenLineSamples(Vector2 from, Vector2 to, float strength, bool stroke)
         {
             float length = Vector2.Distance(from, to);
-            int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSampleSpacing), 1, MaxLineSamples);
+            int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSpacingPixels(from)), 1, MaxLineSamples);
 
             Part fallback = null;
             if (EditorCamera.Instance != null && EditorCamera.Instance.cam != null)
@@ -1358,8 +1364,59 @@ namespace VesselPainter.Paint
 
             foreach (KeyValuePair<MeshRenderer, List<Vector3>> pair in hitsByRenderer)
             {
-                PaintOnRenderer(pair.Key, pair.Value.ToArray(), strength, stroke);
+                PaintOnRenderer(pair.Key, FillIn(pair.Value), strength, stroke);
             }
+        }
+
+        // The step between brush points as a part of the radius, for the current shape.
+        private float StepFraction
+        {
+            get
+            {
+                return Shape == PaintOverlay.BrushShape.Line || Shape == PaintOverlay.BrushShape.Dots ? ThinShapeStep : ShapeStep;
+            }
+        }
+
+        // Screen spacing of the line samples: LineSampleSpacing, or closer when the brush is small on the screen, so the
+        // samples are about one step (StepFraction of the radius) apart on the surface.
+        private float LineSpacingPixels(Vector2 screenPoint)
+        {
+            MeshRenderer renderer;
+            Vector3 point;
+            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null || !TryPickAtScreen(screenPoint, out renderer, out point))
+            {
+                return LineSampleSpacing;
+            }
+
+            Camera cam = EditorCamera.Instance.cam;
+            float radiusPixels = Vector3.Distance(cam.WorldToScreenPoint(point), cam.WorldToScreenPoint(point + cam.transform.right * radius));
+            return Mathf.Clamp(radiusPixels * StepFraction, 0.5f, LineSampleSpacing);
+        }
+
+        // Adds points between neighbouring brush points that are more than one step apart, so the stamps overlap. Points
+        // further apart than LineMaxGap radii (the line left this mesh in between) are not joined.
+        private Vector3[] FillIn(List<Vector3> points)
+        {
+            float step = Mathf.Max(radius * StepFraction, 1e-4f);
+            float maxGap = radius * LineMaxGap;
+            var filled = new List<Vector3>(points.Count);
+            for (int i = 0; i < points.Count; i++)
+            {
+                if (i > 0)
+                {
+                    float gap = Vector3.Distance(points[i - 1], points[i]);
+                    if (gap > step && gap <= maxGap)
+                    {
+                        int extra = Mathf.Min(Mathf.CeilToInt(gap / step) - 1, MaxLineSamples);
+                        for (int k = 1; k <= extra; k++)
+                        {
+                            filled.Add(Vector3.Lerp(points[i - 1], points[i], (float)k / (extra + 1)));
+                        }
+                    }
+                }
+                filled.Add(points[i]);
+            }
+            return filled.ToArray();
         }
 
         // Paints world points on one renderer, and with mirror mode on, the matching points on the same renderer of each

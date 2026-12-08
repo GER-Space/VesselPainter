@@ -373,6 +373,20 @@ namespace VesselPainter.Paint
             bool changed = false;
             Matrix4x4 toSelection = SelectionMatrix(selectionMap);
 
+            // Long lines have many brush points. Triangles outside the box around all of them are skipped at once, and
+            // each remaining triangle is painted with only the points that can reach it.
+            Vector3 pointsMin = centers[0];
+            Vector3 pointsMax = centers[0];
+            foreach (Vector3 center in centers)
+            {
+                pointsMin = Vector3.Min(pointsMin, center);
+                pointsMax = Vector3.Max(pointsMax, center);
+            }
+            Vector3 reachVector = new Vector3(reach, reach, reach);
+            pointsMin -= reachVector;
+            pointsMax += reachVector;
+            var near = new Vector3[centers.Length];
+
             for (int t = 0; t < triangles.Length; t += 3)
             {
                 int i0 = triangles[t];
@@ -383,14 +397,22 @@ namespace VesselPainter.Paint
                 Vector3 c = vertices[i2];
 
                 // Skip triangles whose 3D box is out of reach of every brush point.
-                if (MinDistanceSquaredToBox(centers, a, b, c) >= radiusSquared)
+                Vector3 triMin = Vector3.Min(a, Vector3.Min(b, c));
+                Vector3 triMax = Vector3.Max(a, Vector3.Max(b, c));
+                if (triMax.x < pointsMin.x || triMin.x > pointsMax.x || triMax.y < pointsMin.y || triMin.y > pointsMax.y
+                    || triMax.z < pointsMin.z || triMin.z > pointsMax.z)
+                {
+                    continue;
+                }
+                int nearCount = PointsNearBox(centers, triMin, triMax, radiusSquared, near);
+                if (nearCount == 0)
                 {
                     continue;
                 }
 
                 // With a selection, the triangle's normal tells whether it faces the selection's camera.
                 Vector3 normal = selection != null ? toSelection.MultiplyVector(Vector3.Cross(b - a, c - a)) : Vector3.zero;
-                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, brush, strength, target, stroke, hardness,
+                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], near, nearCount, brush, strength, target, stroke, hardness,
                     selection, toSelection, normal))
                 {
                     changed = true;
@@ -901,7 +923,7 @@ namespace VesselPainter.Paint
 
         // Paints the texels of one triangle that lie inside its UV area and inside the brush.
         private bool PaintTriangle(Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc,
-            Vector3[] centers, Brush brush, float strength, Color target, bool stroke, float hardness,
+            Vector3[] centers, int centerCount, Brush brush, float strength, Color target, bool stroke, float hardness,
             PaintSelection selection, Matrix4x4 toSelection, Vector3 selectionNormal)
         {
             float denom = (ub.x - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (ub.y - ua.y);
@@ -943,7 +965,7 @@ namespace VesselPainter.Paint
 
                     // Distance to the nearest brush point, as a fraction of the brush radius, squared.
                     float nearest = float.MaxValue;
-                    for (int i = 0; i < centers.Length; i++)
+                    for (int i = 0; i < centerCount; i++)
                     {
                         float d = BrushDistanceSquared(position - centers[i], brush);
                         if (d < nearest)
@@ -1100,24 +1122,22 @@ namespace VesselPainter.Paint
         }
 
         // Smallest squared distance from any of the points to the box around the triangle.
-        private static float MinDistanceSquaredToBox(Vector3[] points, Vector3 a, Vector3 b, Vector3 c)
+        // Copies the points within reach (squared distance) of a box into 'near' and returns how many there are.
+        private static int PointsNearBox(Vector3[] points, Vector3 min, Vector3 max, float reachSquared, Vector3[] near)
         {
-            Vector3 min = Vector3.Min(a, Vector3.Min(b, c));
-            Vector3 max = Vector3.Max(a, Vector3.Max(b, c));
-            float best = float.MaxValue;
+            int count = 0;
             foreach (Vector3 point in points)
             {
                 Vector3 nearest = new Vector3(
                     Mathf.Clamp(point.x, min.x, max.x),
                     Mathf.Clamp(point.y, min.y, max.y),
                     Mathf.Clamp(point.z, min.z, max.z));
-                float d = (nearest - point).sqrMagnitude;
-                if (d < best)
+                if ((nearest - point).sqrMagnitude < reachSquared)
                 {
-                    best = d;
+                    near[count++] = point;
                 }
             }
-            return best;
+            return count;
         }
 
         private static int[] AllTriangles(Mesh mesh)
