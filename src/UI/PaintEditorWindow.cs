@@ -7,7 +7,7 @@ namespace VesselPainter.UI
     // The paint editor window (IMGUI, same style as the colour window). It is open while paint mode is on; the spray
     // can button in the toolbar and the window's close button turn both on and off.
     //
-    //   Tool         brush, line, eraser, clear part; area selection and area fill are placeholders
+    //   Tool         brush, line, eraser, clear part, area fill; area selection is a placeholder
     //   Mirror mode  everything also happens on the part's symmetry counterparts
     //   Layers       the four paint layers: select one, click its colour to change it (hidden for the eraser)
     //   Brush        size, hardness, and the strength of the current tool (the eraser has its own)
@@ -83,12 +83,12 @@ namespace VesselPainter.UI
             ToolButton(PaintTool.Tool.Eraser, "eraser", "Eraser: drag to remove paint");
             ToolButton(PaintTool.Tool.ClearPart, "clearpart", "Clear part: click a part to remove all its paint");
 
-            // Not working yet: shown so the layout is complete, disabled until the functions exist.
+            // Not working yet: shown so the layout is complete, disabled until the function exists.
             bool enabled = GUI.enabled;
             GUI.enabled = false;
             GUILayout.Toggle(false, Content("selectarea", "Select area", "Select area (coming later)"), GUI.skin.button, ToolSize());
-            GUILayout.Toggle(false, Content("areafill", "Fill", "Area fill (coming later)"), GUI.skin.button, ToolSize());
             GUI.enabled = enabled;
+            ToolButton(PaintTool.Tool.AreaFill, "areafill", "Area fill: click a surface to fill it with the selected layer");
             GUILayout.EndHorizontal();
 
             tool.MirrorMode = GUILayout.Toggle(tool.MirrorMode,
@@ -156,6 +156,14 @@ namespace VesselPainter.UI
 
         private void DrawBrush()
         {
+            if (tool.CurrentTool == PaintTool.Tool.AreaFill)
+            {
+                // A fill has no brush; only its strength matters.
+                GUILayout.Label("Fill");
+                tool.Strength = SliderRow("Strength", tool.Strength, PaintTool.MinStrength, 1f, Mathf.RoundToInt(tool.Strength * 100f) + " %");
+                return;
+            }
+
             GUILayout.Label(tool.CurrentTool == PaintTool.Tool.Eraser ? "Eraser" : "Brush");
 
             // Size on a logarithmic slider, so small brushes get as much of the slider as large ones.
@@ -248,6 +256,8 @@ namespace VesselPainter.UI
                     return "Drag over the paint to remove it. Shift+click erases a line.";
                 case PaintTool.Tool.ClearPart:
                     return "Click a part to remove all its paint.";
+                case PaintTool.Tool.AreaFill:
+                    return "Click a surface to fill it with the selected layer. The fill covers the connected surface of that mesh.";
                 default:
                     return "Drag to paint. Shift+click draws a line.";
             }
@@ -260,6 +270,7 @@ namespace VesselPainter.UI
                 case PaintTool.Tool.Line: return "Line";
                 case PaintTool.Tool.Eraser: return "Eraser";
                 case PaintTool.Tool.ClearPart: return "Clear part";
+                case PaintTool.Tool.AreaFill: return "Area fill";
                 default: return "Brush";
             }
         }

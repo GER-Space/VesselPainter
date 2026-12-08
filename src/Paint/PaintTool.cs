@@ -17,7 +17,10 @@ namespace VesselPainter.Paint
     //   Escape       cancel a pending line
     public class PaintTool : MonoBehaviour
     {
-        public enum Tool { Brush, Line, Eraser, ClearPart }
+        public enum Tool { Brush, Line, Eraser, ClearPart, AreaFill }
+
+        // A symmetric copy of an area fill click counts when it lies this close to a mesh of the part, in metres.
+        private const float FillCopyTolerance = 0.05f;
 
         // brush radius in metres on the part
         public const float MinRadius = 0.01f;
@@ -60,6 +63,7 @@ namespace VesselPainter.Paint
         // The brush and line share one strength; the eraser has its own, at full strength by default.
         private float brushStrength = DefaultStrength;
         private float eraserStrength = 1f;
+        private float fillStrength = 1f;
         private float hardness = DefaultHardness;
         private Tool tool = Tool.Brush;
 
@@ -89,17 +93,21 @@ namespace VesselPainter.Paint
             set { radius = Mathf.Clamp(value, MinRadius, MaxRadius); }
         }
 
-        // Strength of the current tool per application, 0..1: the eraser's own, or the brush's for the other tools.
-        // Drag strokes apply it every frame; a line applies it once.
+        // Strength of the current tool per application, 0..1: the eraser and area fill have their own (100 % by default),
+        // the other tools share the brush's. Drag strokes apply it every frame; a line or a fill applies it once.
         public float Strength
         {
-            get { return tool == Tool.Eraser ? eraserStrength : brushStrength; }
+            get { return tool == Tool.Eraser ? eraserStrength : tool == Tool.AreaFill ? fillStrength : brushStrength; }
             set
             {
                 float clamped = Mathf.Clamp(value, MinStrength, 1f);
                 if (tool == Tool.Eraser)
                 {
                     eraserStrength = clamped;
+                }
+                else if (tool == Tool.AreaFill)
+                {
+                    fillStrength = clamped;
                 }
                 else
                 {
@@ -499,12 +507,19 @@ namespace VesselPainter.Paint
                 return;
             }
 
-            if (tool == Tool.ClearPart)
+            if (tool == Tool.ClearPart || tool == Tool.AreaFill)
             {
                 EndStroke();
                 if (Input.GetMouseButtonDown(0))
                 {
-                    ClearPartAtMouse();
+                    if (tool == Tool.ClearPart)
+                    {
+                        ClearPartAtMouse();
+                    }
+                    else
+                    {
+                        FillAtMouse();
+                    }
                 }
                 return;
             }
@@ -680,6 +695,106 @@ namespace VesselPainter.Paint
             }
             SaveDirty();
             CommitUndoStep();
+        }
+
+        // Area fill tool: fills the connected surface under the mouse with the selected layer, as one undo step. With mirror
+        // mode on, the same surface of each symmetry counterpart is filled too, or for a part without counterparts, the
+        // surfaces at the symmetric copies of the click (see SymmetricCopies).
+        private void FillAtMouse()
+        {
+            MeshRenderer renderer;
+            Vector3 point;
+            if (!TryPickAtScreen(Input.mousePosition, out renderer, out point))
+            {
+                return;
+            }
+
+            var filled = new Dictionary<PaintOverlay, HashSet<int>>();
+            FillOn(renderer, point, filled);
+
+            Part part = FlightGlobals.GetPartUpwardsCached(renderer.gameObject);
+            if (MirrorMode && part != null)
+            {
+                if (part.symmetryCounterparts != null && part.symmetryCounterparts.Count > 0)
+                {
+                    string path = RendererPath(renderer, part);
+                    foreach (Part counterpart in part.symmetryCounterparts)
+                    {
+                        MeshRenderer match = counterpart != null ? RendererAt(counterpart, path) : null;
+                        if (match != null)
+                        {
+                            FillOn(match, MapToCounterpart(part, counterpart, point), filled);
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (Vector3 copy in SymmetricCopies(part, new[] { point }))
+                    {
+                        MeshRenderer nearest = NearestRendererOf(part, copy);
+                        if (nearest != null)
+                        {
+                            FillOn(nearest, copy, filled);
+                        }
+                    }
+                }
+            }
+
+            SaveDirty();
+            CommitUndoStep();
+        }
+
+        private void FillOn(MeshRenderer renderer, Vector3 point, Dictionary<PaintOverlay, HashSet<int>> filled)
+        {
+            PaintOverlay overlay = GetOrCreateOverlay(renderer);
+            if (overlay == null)
+            {
+                return;
+            }
+
+            HashSet<int> done;
+            if (!filled.TryGetValue(overlay, out done))
+            {
+                done = new HashSet<int>();
+                filled[overlay] = done;
+            }
+
+            Color32[] before = overlay.SnapshotTexels();
+            if (overlay.FillRegion(point, PaintChannel, Strength, done) && !undoBefore.ContainsKey(overlay))
+            {
+                undoBefore[overlay] = before;
+            }
+        }
+
+        // The mesh of a part closest to a world point, if it lies within FillCopyTolerance of its surface.
+        private static MeshRenderer NearestRendererOf(Part part, Vector3 point)
+        {
+            MeshRenderer best = null;
+            float bestDistance = FillCopyTolerance;
+            foreach (MeshRenderer candidate in part.GetComponentsInChildren<MeshRenderer>())
+            {
+                if (candidate == null || !candidate.enabled || !candidate.gameObject.activeInHierarchy
+                    || candidate.gameObject.name == PaintOverlay.ObjectName || !MeshPicker.IsReadable(candidate)
+                    || FlightGlobals.GetPartUpwardsCached(candidate.gameObject) != part)
+                {
+                    continue;
+                }
+
+                Bounds reach = candidate.bounds;
+                reach.Expand(FillCopyTolerance * 2f);
+                if (!reach.Contains(point))
+                {
+                    continue;
+                }
+
+                float distance = PaintOverlay.DistanceToMesh(candidate, point);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = candidate;
+                }
+            }
+            return best;
         }
 
         // Removes all paint of the craft in the editor, as one undo step.

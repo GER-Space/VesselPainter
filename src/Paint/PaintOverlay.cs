@@ -31,6 +31,7 @@ namespace VesselPainter.Paint
         private readonly Vector3[] vertices;
         private readonly Vector2[] uv1;
         private readonly int[] triangles;
+        private readonly MeshLayout layout;
 
         // Strongest weight each texel has received during the current stroke. Cleared when the stroke ends.
         private float[] strokeCover;
@@ -55,6 +56,12 @@ namespace VesselPainter.Paint
             public int[] Triangles;
             public Vector3[] Vertices;
             public Vector2[] Uv1;
+
+            // Worked out when area fill first needs them:
+            // per triangle, the triangles that share an edge at the same position (so UV seams do not split the surface)
+            public int[][] Neighbours;
+            // per mask texel, whether any triangle's UV1 area covers it
+            public bool[] Covered;
         }
 
         private static readonly Dictionary<Mesh, MeshLayout> layouts = new Dictionary<Mesh, MeshLayout>();
@@ -109,7 +116,7 @@ namespace VesselPainter.Paint
             mesh = Object.Instantiate(sourceMesh);
             mesh.name = "VesselPainterOverlayMesh";
 
-            MeshLayout layout = LayoutFor(sourceMesh);
+            layout = LayoutFor(sourceMesh);
             triangles = layout.Triangles;
             uv1 = layout.Uv1;
             vertices = layout.Vertices;
@@ -359,6 +366,303 @@ namespace VesselPainter.Paint
                 }
             }
             return true;
+        }
+
+        // Area fill: fills the connected surface of this mesh around a world point with a layer (or erases it). Triangles
+        // are connected when they share an edge at the same position, so the fill crosses UV seams but stops where the
+        // mesh itself is split. The filled texels are grown two texels into unused mask space, so no unpainted lines show
+        // at the seams. Triangles in 'filled' are skipped and the filled ones are added, so symmetric copies of one click
+        // do not fill the same surface twice. Returns false when nothing was filled.
+        public bool FillRegion(Vector3 worldPoint, int channel, float strength, HashSet<int> filled)
+        {
+            if (channel < 0 || channel > EraseChannel || strength <= 0f || triangles.Length == 0)
+            {
+                return false;
+            }
+
+            float distance;
+            int seed = NearestTriangle(layout, Source.transform.InverseTransformPoint(worldPoint), out distance);
+            if (seed < 0 || filled.Contains(seed))
+            {
+                return false;
+            }
+
+            int[][] neighbours = Neighbours(layout);
+            var region = new List<int> { seed };
+            filled.Add(seed);
+            for (int i = 0; i < region.Count; i++)
+            {
+                foreach (int next in neighbours[region[i]])
+                {
+                    if (filled.Add(next))
+                    {
+                        region.Add(next);
+                    }
+                }
+            }
+
+            Color target = UnitColor(channel);
+            var painted = new bool[MaskSize * MaskSize];
+            foreach (int t in region)
+            {
+                Rasterize(uv1[triangles[t * 3]], uv1[triangles[t * 3 + 1]], uv1[triangles[t * 3 + 2]], delegate (int index)
+                {
+                    if (!painted[index])
+                    {
+                        painted[index] = true;
+                        texels[index] = Blend(texels[index], target, strength);
+                    }
+                });
+            }
+            Dilate(painted, Covered(layout), 2);
+
+            mask.SetPixels32(texels);
+            mask.Apply(false);
+            Dirty = true;
+            return true;
+        }
+
+        // Distance from a world point to the surface of a renderer's mesh, in metres. Uses the cached layout, so no overlay
+        // is needed.
+        public static float DistanceToMesh(MeshRenderer renderer, Vector3 worldPoint)
+        {
+            MeshFilter filter = renderer.GetComponent<MeshFilter>();
+            if (filter == null || filter.sharedMesh == null || !filter.sharedMesh.isReadable)
+            {
+                return float.MaxValue;
+            }
+
+            float distance;
+            NearestTriangle(LayoutFor(filter.sharedMesh), renderer.transform.InverseTransformPoint(worldPoint), out distance);
+            return distance * MaxScale(renderer.transform);
+        }
+
+        // The triangle closest to a point in the mesh's own space, and the distance to it.
+        private static int NearestTriangle(MeshLayout layout, Vector3 local, out float distance)
+        {
+            int best = -1;
+            float bestSquared = float.MaxValue;
+            int[] tris = layout.Triangles;
+            Vector3[] verts = layout.Vertices;
+            for (int t = 0; t < tris.Length; t += 3)
+            {
+                Vector3 closest = ClosestPointOnTriangle(local, verts[tris[t]], verts[tris[t + 1]], verts[tris[t + 2]]);
+                float squared = (closest - local).sqrMagnitude;
+                if (squared < bestSquared)
+                {
+                    bestSquared = squared;
+                    best = t / 3;
+                }
+            }
+            distance = best >= 0 ? Mathf.Sqrt(bestSquared) : float.MaxValue;
+            return best;
+        }
+
+        // Closest point to p on triangle abc (Ericson, Real-Time Collision Detection, 5.1.5).
+        private static Vector3 ClosestPointOnTriangle(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+        {
+            Vector3 ab = b - a, ac = c - a, ap = p - a;
+            float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap);
+            if (d1 <= 0f && d2 <= 0f) return a;
+
+            Vector3 bp = p - b;
+            float d3 = Vector3.Dot(ab, bp), d4 = Vector3.Dot(ac, bp);
+            if (d3 >= 0f && d4 <= d3) return b;
+
+            float vc = d1 * d4 - d3 * d2;
+            if (vc <= 0f && d1 >= 0f && d3 <= 0f) return a + ab * (d1 / (d1 - d3));
+
+            Vector3 cp = p - c;
+            float d5 = Vector3.Dot(ab, cp), d6 = Vector3.Dot(ac, cp);
+            if (d6 >= 0f && d5 <= d6) return c;
+
+            float vb = d5 * d2 - d1 * d6;
+            if (vb <= 0f && d2 >= 0f && d6 <= 0f) return a + ac * (d2 / (d2 - d6));
+
+            float va = d3 * d6 - d5 * d4;
+            if (va <= 0f && d4 - d3 >= 0f && d5 - d6 >= 0f) return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+
+            float denom = 1f / (va + vb + vc);
+            return a + ab * (vb * denom) + ac * (vc * denom);
+        }
+
+        // Vertex positions closer than this (in the mesh's own units) count as the same point.
+        private const float WeldStep = 1e-4f;
+
+        private static int[][] Neighbours(MeshLayout layout)
+        {
+            if (layout.Neighbours != null)
+            {
+                return layout.Neighbours;
+            }
+
+            Vector3[] verts = layout.Vertices;
+            int[] tris = layout.Triangles;
+
+            // One id per position, so vertices split for UV seams or normals join again.
+            var ids = new Dictionary<Vector3Int, int>(verts.Length, WeldComparer.Instance);
+            var welded = new int[verts.Length];
+            for (int v = 0; v < verts.Length; v++)
+            {
+                var key = new Vector3Int(Mathf.RoundToInt(verts[v].x / WeldStep), Mathf.RoundToInt(verts[v].y / WeldStep),
+                    Mathf.RoundToInt(verts[v].z / WeldStep));
+                int id;
+                if (!ids.TryGetValue(key, out id))
+                {
+                    id = ids.Count;
+                    ids[key] = id;
+                }
+                welded[v] = id;
+            }
+
+            int triCount = tris.Length / 3;
+            var lists = new List<int>[triCount];
+            for (int t = 0; t < triCount; t++)
+            {
+                lists[t] = new List<int>(3);
+            }
+
+            // The first triangle on an edge owns it; every later triangle on it is linked with the owner.
+            var owner = new Dictionary<long, int>(tris.Length, UvLayout.EdgeKeyComparer.Instance);
+            for (int t = 0; t < triCount; t++)
+            {
+                for (int e = 0; e < 3; e++)
+                {
+                    int a = welded[tris[t * 3 + e]];
+                    int b = welded[tris[t * 3 + (e + 1) % 3]];
+                    if (a == b)
+                    {
+                        continue;
+                    }
+
+                    long key = UvLayout.EdgeKey(a, b);
+                    int other;
+                    if (owner.TryGetValue(key, out other))
+                    {
+                        lists[t].Add(other);
+                        lists[other].Add(t);
+                    }
+                    else
+                    {
+                        owner[key] = t;
+                    }
+                }
+            }
+
+            var neighbours = new int[triCount][];
+            for (int t = 0; t < triCount; t++)
+            {
+                neighbours[t] = lists[t].ToArray();
+            }
+            layout.Neighbours = neighbours;
+            return neighbours;
+        }
+
+        private sealed class WeldComparer : IEqualityComparer<Vector3Int>
+        {
+            public static readonly WeldComparer Instance = new WeldComparer();
+
+            public bool Equals(Vector3Int a, Vector3Int b)
+            {
+                return a.x == b.x && a.y == b.y && a.z == b.z;
+            }
+
+            public int GetHashCode(Vector3Int k)
+            {
+                unchecked
+                {
+                    ulong h = (ulong)(uint)k.x * 0x9E3779B97F4A7C15UL;
+                    h ^= (ulong)(uint)k.y * 0xC2B2AE3D27D4EB4FUL;
+                    h ^= (ulong)(uint)k.z * 0x165667B19E3779F9UL;
+                    return (int)(h ^ (h >> 32));
+                }
+            }
+        }
+
+        private static bool[] Covered(MeshLayout layout)
+        {
+            if (layout.Covered != null)
+            {
+                return layout.Covered;
+            }
+
+            var covered = new bool[MaskSize * MaskSize];
+            int[] tris = layout.Triangles;
+            Vector2[] uv = layout.Uv1;
+            for (int t = 0; t < tris.Length; t += 3)
+            {
+                Rasterize(uv[tris[t]], uv[tris[t + 1]], uv[tris[t + 2]], delegate (int index) { covered[index] = true; });
+            }
+            layout.Covered = covered;
+            return covered;
+        }
+
+        // Calls texel for every mask texel whose centre lies inside a UV triangle.
+        private static void Rasterize(Vector2 ua, Vector2 ub, Vector2 uc, System.Action<int> texel)
+        {
+            float denom = (ub.x - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (ub.y - ua.y);
+            if (Mathf.Abs(denom) < 1e-12f)
+            {
+                return;
+            }
+
+            int x0 = Mathf.Clamp(Mathf.FloorToInt(Mathf.Min(ua.x, Mathf.Min(ub.x, uc.x)) * MaskSize - 0.5f), 0, MaskSize - 1);
+            int x1 = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(ua.x, Mathf.Max(ub.x, uc.x)) * MaskSize - 0.5f), 0, MaskSize - 1);
+            int y0 = Mathf.Clamp(Mathf.FloorToInt(Mathf.Min(ua.y, Mathf.Min(ub.y, uc.y)) * MaskSize - 0.5f), 0, MaskSize - 1);
+            int y1 = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(ua.y, Mathf.Max(ub.y, uc.y)) * MaskSize - 0.5f), 0, MaskSize - 1);
+            const float inside = -1e-4f;
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    float u = (x + 0.5f) / MaskSize;
+                    float v = (y + 0.5f) / MaskSize;
+                    float l1 = ((u - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (v - ua.y)) / denom;
+                    float l2 = ((ub.x - ua.x) * (v - ua.y) - (u - ua.x) * (ub.y - ua.y)) / denom;
+                    if (l1 >= inside && l2 >= inside && 1f - l1 - l2 >= inside)
+                    {
+                        texel(y * MaskSize + x);
+                    }
+                }
+            }
+        }
+
+        // Grows the painted texels into neighbouring texels that no triangle uses, copying their paint, so bilinear
+        // filtering at the edge of a UV island does not pull in unpainted texels.
+        private void Dilate(bool[] painted, bool[] covered, int passes)
+        {
+            for (int pass = 0; pass < passes; pass++)
+            {
+                var grown = new List<int>();
+                var source = new List<int>();
+                for (int y = 0; y < MaskSize; y++)
+                {
+                    for (int x = 0; x < MaskSize; x++)
+                    {
+                        int index = y * MaskSize + x;
+                        if (painted[index] || covered[index])
+                        {
+                            continue;
+                        }
+
+                        int from = -1;
+                        if (x > 0 && painted[index - 1]) from = index - 1;
+                        else if (x < MaskSize - 1 && painted[index + 1]) from = index + 1;
+                        else if (y > 0 && painted[index - MaskSize]) from = index - MaskSize;
+                        else if (y < MaskSize - 1 && painted[index + MaskSize]) from = index + MaskSize;
+                        if (from >= 0)
+                        {
+                            grown.Add(index);
+                            source.Add(from);
+                        }
+                    }
+                }
+                for (int i = 0; i < grown.Count; i++)
+                {
+                    texels[grown[i]] = texels[source[i]];
+                    painted[grown[i]] = true;
+                }
+            }
         }
 
         // Copy of the current mask pixels, for undo.

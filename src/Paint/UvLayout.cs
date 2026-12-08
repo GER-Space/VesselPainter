@@ -416,7 +416,7 @@ namespace VesselPainter.Paint
         // Hash for edge keys. The default hash of a long is its low half XOR its high half; the two vertex indices of an
         // edge are usually close together, so that leaves very few distinct hashes and the dictionary degrades to a list
         // (half a second for a mesh of 13,000 triangles). Multiplying by a large odd constant spreads the keys out.
-        private sealed class EdgeKeyComparer : IEqualityComparer<long>
+        internal sealed class EdgeKeyComparer : IEqualityComparer<long>
         {
             public static readonly EdgeKeyComparer Instance = new EdgeKeyComparer();
 
@@ -432,7 +432,7 @@ namespace VesselPainter.Paint
             }
         }
 
-        private static long EdgeKey(int a, int b)
+        internal static long EdgeKey(int a, int b)
         {
             int low = Mathf.Min(a, b);
             int high = Mathf.Max(a, b);
