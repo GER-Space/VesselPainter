@@ -325,12 +325,22 @@ namespace VesselPainter.Paint
             float length = Vector2.Distance(from, to);
             int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSampleSpacing), 1, MaxLineSamples);
 
+            Part fallback = null;
+            if (EditorCamera.Instance != null && EditorCamera.Instance.cam != null)
+            {
+                fallback = PartAtRay(EditorCamera.Instance.cam.ScreenPointToRay(from));
+                if (fallback == null)
+                {
+                    fallback = PartAtRay(EditorCamera.Instance.cam.ScreenPointToRay(to));
+                }
+            }
+
             var hitsByRenderer = new Dictionary<MeshRenderer, List<Vector3>>();
             for (int i = 0; i <= steps; i++)
             {
                 MeshRenderer renderer;
                 Vector3 point;
-                if (!TryPickAtScreen(Vector2.Lerp(from, to, (float)i / steps), out renderer, out point))
+                if (!TryPickAtScreen(Vector2.Lerp(from, to, (float)i / steps), out renderer, out point, fallback))
                 {
                     continue;
                 }
@@ -360,7 +370,7 @@ namespace VesselPainter.Paint
         }
 
         // Finds the visible part mesh under a screen point and the world point where the ray hits it.
-        private bool TryPickAtScreen(Vector2 screenPoint, out MeshRenderer bestRenderer, out Vector3 bestPoint)
+        private bool TryPickAtScreen(Vector2 screenPoint, out MeshRenderer bestRenderer, out Vector3 bestPoint, Part fallbackPart = null)
         {
             bestRenderer = null;
             bestPoint = Vector3.zero;
@@ -373,14 +383,13 @@ namespace VesselPainter.Paint
             Ray ray = EditorCamera.Instance.cam.ScreenPointToRay(screenPoint);
 
             // The ray only finds the part. The paint point comes from the part's visible meshes (see MeshPicker).
-            RaycastHit hit;
-            if (!Physics.Raycast(ray, out hit, 1000f))
+            // The simplified colliders miss parts of the model, so a sample that hits no collider falls back to the
+            // part found at the line's ends.
+            Part part = PartAtRay(ray);
+            if (part == null)
             {
-                return false;
+                part = fallbackPart;
             }
-
-            // Only vessel parts can be painted. The ray also hits the hangar, the floor and other scenery.
-            Part part = FlightGlobals.GetPartUpwardsCached(hit.collider.gameObject);
             if (part == null)
             {
                 return false;
@@ -429,6 +438,19 @@ namespace VesselPainter.Paint
             }
 
             return true;
+        }
+
+        // The vessel part under a screen point, or null for scenery and empty space.
+        private static Part PartAtRay(Ray ray)
+        {
+            RaycastHit hit;
+            if (!Physics.Raycast(ray, out hit, 1000f))
+            {
+                return null;
+            }
+
+            // Only vessel parts can be painted. The ray also hits the hangar, the floor and other scenery.
+            return FlightGlobals.GetPartUpwardsCached(hit.collider.gameObject);
         }
 
         private PaintOverlay GetOrCreateOverlay(MeshRenderer target)
