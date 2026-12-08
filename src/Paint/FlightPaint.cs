@@ -17,6 +17,7 @@ namespace VesselPainter.Paint
         private static uint rolloutCraftId;
 
         private readonly Dictionary<MeshRenderer, PaintOverlay> overlays = new Dictionary<MeshRenderer, PaintOverlay>();
+        private readonly HashSet<Vessel> handledVessels = new HashSet<Vessel>();
         private readonly Color[] palette =
         {
             new Color(0.85f, 0.15f, 0.15f),
@@ -29,13 +30,11 @@ namespace VesselPainter.Paint
         {
             PaintCache.TryLoadPalette(palette);
             GameEvents.onEditorShipModified.Add(OnEditorShipModified);
-            GameEvents.onVesselLoaded.Add(OnVesselLoaded);
         }
 
         private void OnDestroy()
         {
             GameEvents.onEditorShipModified.Remove(OnEditorShipModified);
-            GameEvents.onVesselLoaded.Remove(OnVesselLoaded);
         }
 
         // Not static: GameEvents.Add needs an instance method, a static one throws a NullReferenceException.
@@ -58,16 +57,27 @@ namespace VesselPainter.Paint
             }
         }
 
-        private void OnVesselLoaded(Vessel vessel)
+        // Vessels are found by checking the flight each frame, not by the vessel-loaded event: this instance can start
+        // after the launching vessel has already loaded, and the event would be missed.
+        private void Update()
         {
-            if (vessel == null || !HighLogic.LoadedSceneIsFlight)
+            if (!HighLogic.LoadedSceneIsFlight || FlightGlobals.Vessels == null)
             {
                 return;
             }
 
-            Log.UserInfo("flight: vessel " + vessel.vesselName + " " + vessel.persistentId + " loaded");
-            CopyLaunchPaint(vessel);
-            RestoreVessel(vessel);
+            foreach (Vessel vessel in FlightGlobals.Vessels)
+            {
+                if (vessel == null || vessel.parts == null || vessel.parts.Count == 0 || handledVessels.Contains(vessel))
+                {
+                    continue;
+                }
+
+                handledVessels.Add(vessel);
+                Log.UserInfo("flight: vessel " + vessel.vesselName + " " + vessel.persistentId + " loaded");
+                CopyLaunchPaint(vessel);
+                RestoreVessel(vessel);
+            }
         }
 
         // Copies the paint of the rolled-out craft into the flight folders, if this vessel is that craft's launch.
