@@ -9,7 +9,7 @@ using VesselPainter.UI;
 namespace VesselPainter.Paint
 {
     // Editor paint tool:
-    //   P            toggle paint mode
+    //   Paint can button in the toolbar   toggle paint mode
     //   1 2 3 4      select paint layer (R, G, B, A)
     //   C            change the colour of the selected layer
     //   [ and ]      smaller / larger brush
@@ -50,6 +50,10 @@ namespace VesselPainter.Paint
         private readonly Dictionary<MeshRenderer, PaintOverlay> overlays = new Dictionary<MeshRenderer, PaintOverlay>();
         private readonly ColorPickerWindow picker = new ColorPickerWindow();
 
+        // Paint can button in KSP's toolbar (the application launcher), shown in the VAB and SPH.
+        private const string ToolbarIcon = "VesselPainter/Icons/paintcan";
+        private ApplicationLauncherButton toolbarButton;
+
         private bool paintMode;
         private int layer;
         private float radius = 0.05f;
@@ -84,7 +88,71 @@ namespace VesselPainter.Paint
             GameEvents.onEditorPartEvent.Add(OnEditorPartEvent);
             GameEvents.onEditorRestart.Add(OnEditorRestart);
             GameEvents.onAboutToSaveShip.Add(OnAboutToSaveShip);
+            GameEvents.onGUIApplicationLauncherReady.Add(AddToolbarButton);
+            GameEvents.onGUIApplicationLauncherDestroyed.Add(OnToolbarDestroyed);
+            if (ApplicationLauncher.Ready)
+            {
+                AddToolbarButton();
+            }
             RestoreFromCache();
+        }
+
+        private void AddToolbarButton()
+        {
+            if (toolbarButton != null || ApplicationLauncher.Instance == null)
+            {
+                return;
+            }
+
+            Texture2D icon = GameDatabase.Instance.GetTexture(ToolbarIcon, false);
+            if (icon == null)
+            {
+                Log.UserWarning("toolbar icon " + ToolbarIcon + ".png not found");
+                icon = Texture2D.whiteTexture;
+            }
+
+            Callback none = delegate { };
+            toolbarButton = ApplicationLauncher.Instance.AddModApplication(
+                delegate { SetPaintMode(true); },
+                delegate { SetPaintMode(false); },
+                none, none, none, none,
+                ApplicationLauncher.AppScenes.VAB | ApplicationLauncher.AppScenes.SPH,
+                icon);
+            if (paintMode)
+            {
+                toolbarButton.SetTrue(false);
+            }
+        }
+
+        // KSP destroys the toolbar when the scene changes; the button goes with it.
+        private void OnToolbarDestroyed()
+        {
+            toolbarButton = null;
+        }
+
+        // Turns paint mode on or off. The toolbar button follows, without calling back.
+        private void SetPaintMode(bool on)
+        {
+            if (paintMode == on)
+            {
+                return;
+            }
+
+            paintMode = on;
+            CancelLine();
+            EndStroke();
+            SetPaintLock(on);
+            if (toolbarButton != null)
+            {
+                if (on)
+                {
+                    toolbarButton.SetTrue(false);
+                }
+                else
+                {
+                    toolbarButton.SetFalse(false);
+                }
+            }
         }
 
         // persistentId of the craft in the editor. It is kept in the craft file, so it is the same every time it loads.
@@ -305,14 +373,6 @@ namespace VesselPainter.Paint
                 return;
             }
 
-            if (Input.GetKeyDown(KeyCode.P))
-            {
-                paintMode = !paintMode;
-                CancelLine();
-                EndStroke();
-                SetPaintLock(paintMode);
-            }
-
             if (Input.GetKeyDown(KeyCode.Alpha1)) layer = 0;
             if (Input.GetKeyDown(KeyCode.Alpha2)) layer = 1;
             if (Input.GetKeyDown(KeyCode.Alpha3)) layer = 2;
@@ -460,7 +520,7 @@ namespace VesselPainter.Paint
         private void DrawLayerBar()
         {
             Rect frame = new Rect(LayerButtonRect(0).x - 8f, LayerBarTop - 34f, LayerBarButtonSize + 16f, LayerBarSpacing * palette.Length + 30f);
-            GUI.Box(frame, "Paint (P)");
+            GUI.Box(frame, "Paint");
 
             for (int i = 0; i < palette.Length; i++)
             {
@@ -986,6 +1046,13 @@ namespace VesselPainter.Paint
             GameEvents.onEditorPartEvent.Remove(OnEditorPartEvent);
             GameEvents.onEditorRestart.Remove(OnEditorRestart);
             GameEvents.onAboutToSaveShip.Remove(OnAboutToSaveShip);
+            GameEvents.onGUIApplicationLauncherReady.Remove(AddToolbarButton);
+            GameEvents.onGUIApplicationLauncherDestroyed.Remove(OnToolbarDestroyed);
+            if (toolbarButton != null && ApplicationLauncher.Instance != null)
+            {
+                ApplicationLauncher.Instance.RemoveModApplication(toolbarButton);
+            }
+            toolbarButton = null;
             SaveDirty();
             SetPaintLock(false);
             foreach (PaintOverlay overlay in overlays.Values)

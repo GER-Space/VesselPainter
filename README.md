@@ -12,7 +12,7 @@ Paint is drawn as a transparent overlay on a copy of each part's mesh, so the or
 
 ## Controls (editor)
 
-- `P` toggles paint mode. KSP's pick and place and gizmo tools are locked while it is on.
+- The paint can button in the toolbar toggles paint mode. KSP's pick and place and gizmo tools are locked while it is on.
 - `1` to `4` select the layer (R, G, B, A)
 - `C` opens the colour window for the selected layer
 - `[` and `]` make the brush smaller or larger
