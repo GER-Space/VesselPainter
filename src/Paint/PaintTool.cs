@@ -147,6 +147,38 @@ namespace VesselPainter.Paint
         // Mirror mode: everything painted, erased or cleared on a part also happens on its symmetry counterparts.
         public bool MirrorMode { get; set; }
 
+        // Brush shape and, for square and diamond, its angle on the screen in degrees. Shared by brush, line and eraser.
+        public PaintOverlay.BrushShape Shape { get; set; }
+
+        private float angle;
+
+        public float Angle
+        {
+            get { return angle; }
+            set { angle = Mathf.Repeat(value, 180f); }
+        }
+
+        // The brush axes in world space: the camera's right and up, turned by the angle. Square and diamond are measured
+        // along them, so they look square on screen.
+        private void BrushAxes(out Vector3 right, out Vector3 up)
+        {
+            right = Vector3.zero;
+            up = Vector3.zero;
+            if (Shape == PaintOverlay.BrushShape.Round || EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
+            {
+                return;
+            }
+
+            Transform view = EditorCamera.Instance.cam.transform;
+            Quaternion turn = Quaternion.AngleAxis(-angle, view.forward);
+            right = turn * view.right;
+            up = turn * view.up;
+        }
+
+        // Where the brush outline is drawn: the point on the craft under the mouse, while a brush tool is active.
+        private bool previewValid;
+        private Vector3 previewCenter;
+
         // The part of the brush radius painted at full strength; the rest fades to the edge. Shared by brush and eraser.
         public float Hardness
         {
@@ -596,6 +628,94 @@ namespace VesselPainter.Paint
             }
         }
 
+        private void LateUpdate()
+        {
+            // The brush outline follows the surface under the mouse while a brush tool (brush, line, eraser) is active.
+            previewValid = false;
+            if (!paintMode || selecting || IsOverUi()
+                || (tool != Tool.Brush && tool != Tool.Line && tool != Tool.Eraser))
+            {
+                return;
+            }
+
+            MeshRenderer renderer;
+            previewValid = TryPickAtScreen(Input.mousePosition, out renderer, out previewCenter);
+        }
+
+        // The brush's outline on the craft at the mouse, at its true size, in the colour of the selected layer.
+        private void DrawBrushOutline()
+        {
+            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
+            {
+                return;
+            }
+
+            Camera cam = EditorCamera.Instance.cam;
+            Vector3 right, up;
+            BrushAxes(out right, out up);
+            if (right == Vector3.zero)
+            {
+                right = cam.transform.right;
+                up = cam.transform.up;
+            }
+
+            var outline = new List<Vector2>();
+            switch (Shape)
+            {
+                case PaintOverlay.BrushShape.Square:
+                    outline.Add(new Vector2(-1f, -1f));
+                    outline.Add(new Vector2(1f, -1f));
+                    outline.Add(new Vector2(1f, 1f));
+                    outline.Add(new Vector2(-1f, 1f));
+                    break;
+                case PaintOverlay.BrushShape.Diamond:
+                    outline.Add(new Vector2(1f, 0f));
+                    outline.Add(new Vector2(0f, 1f));
+                    outline.Add(new Vector2(-1f, 0f));
+                    outline.Add(new Vector2(0f, -1f));
+                    break;
+                case PaintOverlay.BrushShape.Star:
+                    for (int i = 0; i < 10; i++)
+                    {
+                        float a = (90f + i * 36f) * Mathf.Deg2Rad;
+                        float r = i % 2 == 0 ? 1f : PaintOverlay.StarInnerRadius;
+                        outline.Add(new Vector2(Mathf.Cos(a) * r, Mathf.Sin(a) * r));
+                    }
+                    break;
+                default:
+                    for (int i = 0; i < 32; i++)
+                    {
+                        float a = i * Mathf.PI * 2f / 32f;
+                        outline.Add(new Vector2(Mathf.Cos(a), Mathf.Sin(a)));
+                    }
+                    break;
+            }
+
+            Color colour = tool == Tool.Eraser ? Color.white : palette[layer];
+            Color previous = GUI.color;
+            for (int i = 0; i < outline.Count; i++)
+            {
+                Vector2 a = outline[i];
+                Vector2 b = outline[(i + 1) % outline.Count];
+                for (int k = 0; k < 4; k++)
+                {
+                    Vector2 p = Vector2.Lerp(a, b, k / 4f);
+                    Vector3 screen = cam.WorldToScreenPoint(previewCenter + (right * p.x + up * p.y) * radius);
+                    if (screen.z < 0f)
+                    {
+                        continue;
+                    }
+
+                    float y = Screen.height - screen.y;
+                    GUI.color = Color.black;
+                    GUI.DrawTexture(new Rect(screen.x - 2f, y - 2f, 4f, 4f), Texture2D.whiteTexture);
+                    GUI.color = new Color(colour.r, colour.g, colour.b, 1f);
+                    GUI.DrawTexture(new Rect(screen.x - 1f, y - 1f, 2f, 2f), Texture2D.whiteTexture);
+                }
+            }
+            GUI.color = previous;
+        }
+
         private void OnGUI()
         {
             // KSP's own IMGUI skin (dark panels, stock buttons, toggles and sliders), so the windows look like the game.
@@ -616,6 +736,10 @@ namespace VesselPainter.Paint
                 if (selecting)
                 {
                     DrawSelectingShape();
+                }
+                if (previewValid)
+                {
+                    DrawBrushOutline();
                 }
 
                 window.OnGUI();
@@ -1324,7 +1448,8 @@ namespace VesselPainter.Paint
             return mapped;
         }
 
-        // back: from this renderer's points to the side the stroke was made on, where the selection is tested.
+        // back: from this renderer's points to the side the stroke was made on, where the selection is tested. The brush
+        // axes are carried over to this side the other way, so a mirrored copy gets a mirrored brush.
         private void PaintOne(MeshRenderer renderer, Vector3[] worldPoints, float paintStrength, bool stroke, Matrix4x4 back)
         {
             PaintOverlay overlay = GetOrCreateOverlay(renderer);
@@ -1333,8 +1458,17 @@ namespace VesselPainter.Paint
                 return;
             }
 
+            Vector3 right, up;
+            BrushAxes(out right, out up);
+            if (right != Vector3.zero && back != Matrix4x4.identity)
+            {
+                Matrix4x4 forward = back.inverse;
+                right = forward.MultiplyVector(right);
+                up = forward.MultiplyVector(up);
+            }
+
             RememberBeforePaint(overlay);
-            overlay.PaintPath(worldPoints, PaintChannel, radius, paintStrength, stroke, hardness, selection, back);
+            overlay.PaintPath(worldPoints, PaintChannel, radius, paintStrength, stroke, hardness, selection, back, Shape, right, up);
             if (stroke)
             {
                 strokeOverlays.Add(overlay);

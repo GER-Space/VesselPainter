@@ -10,7 +10,8 @@ namespace VesselPainter.UI
     //   Tool         brush, line, eraser, area fill, clear part, rectangle and lasso selection (with Clear selection)
     //   Mirror mode  everything also happens on the part's symmetry counterparts
     //   Layers       the four paint layers: select one, click its colour to change it (hidden for the eraser)
-    //   Brush        size, hardness, and the strength of the current tool (the eraser has its own)
+    //   Brush        shape (round, square, diamond, star) and angle, size, hardness, and the strength of the current tool (the
+    //                eraser has its own)
     //   Undo         the last strokes, lines and clears (also Ctrl+Z)
     //   Clear craft  removes the paint of the whole craft (asks for a second click)
     // The button icons are 32x32 PNGs in GameData/VesselPainter/Icons.
@@ -22,6 +23,7 @@ namespace VesselPainter.UI
         private const float ActionButtonHeight = 30f;
         private const float LayerRowHeight = 24f;
         private const float SliderRowHeight = 22f;
+        private const float ShapeButtonSize = 28f;
         // Room for three lines of hint text, so the window keeps its size when the text changes.
         private const float HintHeight = 52f;
         private const float ConfirmSeconds = 3f;
@@ -174,6 +176,21 @@ namespace VesselPainter.UI
 
             GUILayout.Label(tool.CurrentTool == PaintTool.Tool.Eraser ? "Eraser" : "Brush");
 
+            // Shape: round, square or diamond; square and diamond can be turned.
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Shape", GUILayout.Width(64f), GUILayout.Height(ShapeButtonSize));
+            ShapeButton(PaintOverlay.BrushShape.Round, "shape_round", "Round brush");
+            ShapeButton(PaintOverlay.BrushShape.Square, "shape_square", "Square brush, square on the screen; turn it with Angle");
+            ShapeButton(PaintOverlay.BrushShape.Diamond, "shape_diamond", "Diamond brush; turn it with Angle");
+            ShapeButton(PaintOverlay.BrushShape.Star, "shape_star", "Five-pointed star, one point up; turn it with Angle");
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+            if (tool.Shape != PaintOverlay.BrushShape.Round)
+            {
+                // A star repeats every 72 degrees, the other shapes every 90; the slider covers half a turn for all.
+                tool.Angle = SliderRow("Angle", tool.Angle, 0f, 179f, Mathf.RoundToInt(tool.Angle) + " °");
+            }
+
             // Size on a logarithmic slider, so small brushes get as much of the slider as large ones.
             float logMin = Mathf.Log10(PaintTool.MinRadius);
             float logMax = Mathf.Log10(PaintTool.MaxRadius);
@@ -182,6 +199,16 @@ namespace VesselPainter.UI
 
             tool.Strength = SliderRow("Strength", tool.Strength, PaintTool.MinStrength, 1f, Mathf.RoundToInt(tool.Strength * 100f) + " %");
             tool.Hardness = SliderRow("Hardness", tool.Hardness, 0f, 1f, Mathf.RoundToInt(tool.Hardness * 100f) + " %");
+        }
+
+        private void ShapeButton(PaintOverlay.BrushShape shape, string icon, string tooltip)
+        {
+            bool selected = tool.Shape == shape;
+            if (GUILayout.Toggle(selected, Content(icon, shape.ToString(), tooltip), GUI.skin.button,
+                GUILayout.Width(ShapeButtonSize), GUILayout.Height(ShapeButtonSize)) && !selected)
+            {
+                tool.Shape = shape;
+            }
         }
 
         // A label, a slider centred on the label's line, and the value.
