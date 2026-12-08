@@ -388,9 +388,12 @@ namespace VesselPainter.Paint
 
             float bestDistance = float.MaxValue;
 
-            foreach (MeshRenderer candidate in part.FindModelMeshRenderersCached())
+            // Every active renderer under the part, not only the model list: some parts (such as the tail wedges) have
+            // visible meshes outside it. The closest visible surface under the cursor wins.
+            foreach (MeshRenderer candidate in part.GetComponentsInChildren<MeshRenderer>())
             {
-                if (candidate == null || candidate.gameObject.name == PaintOverlay.ObjectName)
+                if (candidate == null || !candidate.enabled || !candidate.gameObject.activeInHierarchy
+                    || candidate.gameObject.name == PaintOverlay.ObjectName)
                 {
                     continue; // our own overlays must not take the paint
                 }
