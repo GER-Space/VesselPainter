@@ -69,7 +69,6 @@ namespace VesselPainter.Paint
 
         private void Start()
         {
-            PaintSettings.Load();
             GameEvents.onEditorLoad.Add(OnEditorLoad);
             RestoreFromCache();
         }
@@ -575,7 +574,7 @@ namespace VesselPainter.Paint
                 uint craftId;
                 if (TryCurrentCraft(out craftId))
                 {
-                    PaintCache.Trim(craftId, PaintSettings.MaxCachedCrafts);
+                    PaintCache.Trim(craftId, VesselPainterSettings.MaxCachedCrafts);
                 }
             }
         }

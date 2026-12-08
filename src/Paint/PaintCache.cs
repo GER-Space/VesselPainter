@@ -8,7 +8,7 @@ namespace VesselPainter.Paint
 {
     // Paint is kept outside the craft file, in GameData/VesselPainter/PluginData/Cache/<craft persistentId>/.
     // Each mask is a PNG named <part persistentId>_<renderer path>.png. The four layer colours are kept in palette.txt.
-    // At most PaintSettings.MaxCachedCrafts craft folders are kept; the least recently used ones are removed first.
+    // At most VesselPainterSettings.MaxCachedCrafts craft folders are kept; the least recently used ones are removed first.
     public static class PaintCache
     {
         private const string RelativeFolder = "GameData/VesselPainter/PluginData/Cache";
