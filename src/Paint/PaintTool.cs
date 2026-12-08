@@ -726,18 +726,46 @@ namespace VesselPainter.Paint
             return part.craftID + "@" + part.partName;
         }
 
-        // The path of a renderer inside its part, used as its key in the paint cache.
+        // The path of a renderer inside its part, used as its key in the paint cache. A name that several siblings share
+        // gets "#n", its place among those siblings, so each of them has its own mask. The model is built from the part's
+        // prefab, so the order is the same in the editor and in flight. Unique names stay as they are.
         internal static string RendererPath(MeshRenderer renderer, Part part)
         {
             var names = new List<string>();
             Transform t = renderer.transform;
             while (t != null && t != part.transform)
             {
-                names.Add(t.name);
+                names.Add(t.name + SiblingSuffix(t));
                 t = t.parent;
             }
             names.Reverse();
             return string.Join("/", names.ToArray());
+        }
+
+        private static string SiblingSuffix(Transform t)
+        {
+            Transform parent = t.parent;
+            if (parent == null)
+            {
+                return "";
+            }
+
+            int sameName = 0;
+            int place = 0;
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                Transform sibling = parent.GetChild(i);
+                if (sibling.name != t.name)
+                {
+                    continue;
+                }
+                if (sibling == t)
+                {
+                    place = sameName;
+                }
+                sameName++;
+            }
+            return sameName > 1 ? "#" + place : "";
         }
 
         // Writes the masks that changed since they were last saved, and the palette.
