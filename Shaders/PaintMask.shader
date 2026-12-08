@@ -1,6 +1,7 @@
 // Paint layer that reads its weights from a mask texture on the second UV set (UV1).
 // The mask is RGBA: R, G, B and A are the weights of the four paint layers (0..1, sum at most 1).
-// Colours come from _Color0.._Color3. Used with a copied mesh that has UV1 set up by the paint tool.
+// Colours come from _Color0.._Color3; their alpha makes the paint see-through. Used with a copied mesh that has UV1
+// set up by the paint tool.
 //
 // The surface detail comes from the part's own material, copied by the paint tool, on the part's UVs (UV0):
 //   _BumpMap   normal map, so the paint follows the part's bumps and panel lines
@@ -63,7 +64,8 @@ Shader "Hidden/VesselPainter/PaintMask"
             o.Normal = UnpackNormal(tex2D(_BumpMap, IN.uv_BumpMap));
             o.Gloss = tex2D(_GlossTex, IN.uv_GlossTex).a;
             o.Specular = _Shininess;
-            o.Alpha = saturate(w);
+            // Each layer's colour alpha scales its share of the opacity, so a colour with alpha below 1 gives see-through paint.
+            o.Alpha = saturate(_Color0.a * m.r + _Color1.a * m.g + _Color2.a * m.b + _Color3.a * m.a);
         }
         ENDCG
     }
