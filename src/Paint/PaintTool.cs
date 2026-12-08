@@ -59,6 +59,8 @@ namespace VesselPainter.Paint
         private bool strokeActive;
         private Vector2 strokeLastScreen;
         private bool loggedStroke;
+        private int strokeSamples;
+        private int strokeHits;
 
         // Line mode: start point of a line waiting for its end.
         private bool lineStartSet;
@@ -293,8 +295,14 @@ namespace VesselPainter.Paint
 
         private void EndStroke()
         {
+            if (strokeActive && strokeSamples > 0)
+            {
+                Log.UserInfo("drag summary: " + strokeSamples + " samples, " + strokeHits + " hit the model");
+            }
             strokeActive = false;
             loggedStroke = false;
+            strokeSamples = 0;
+            strokeHits = 0;
         }
 
         // Line mode: the first click sets the start, the second click paints the line.
@@ -340,9 +348,17 @@ namespace VesselPainter.Paint
             {
                 MeshRenderer renderer;
                 Vector3 point;
+                if (strokeActive)
+                {
+                    strokeSamples++;
+                }
                 if (!TryPickAtScreen(Vector2.Lerp(from, to, (float)i / steps), out renderer, out point, fallback))
                 {
                     continue;
+                }
+                if (strokeActive)
+                {
+                    strokeHits++;
                 }
 
                 List<Vector3> points;
