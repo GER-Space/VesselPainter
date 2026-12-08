@@ -9,7 +9,7 @@ namespace VesselPainter.UI
     //
     //   Tool         brush, line, eraser, clear part; area selection, area fill and mirror mode are placeholders
     //   Layers       the four paint layers: select one, click its colour to change it (hidden for the eraser)
-    //   Brush        size, and the strength of the current tool (the eraser has its own)
+    //   Brush        size, hardness, and the strength of the current tool (the eraser has its own)
     //   Undo         the last strokes, lines and clears (also Ctrl+Z)
     //   Clear craft  removes the paint of the whole craft (asks for a second click)
     // The button icons are 32x32 PNGs in GameData/VesselPainter/Icons.
@@ -159,6 +159,7 @@ namespace VesselPainter.UI
             tool.Radius = Mathf.Pow(10f, logSize);
 
             tool.Strength = SliderRow("Strength", tool.Strength, PaintTool.MinStrength, 1f, Mathf.RoundToInt(tool.Strength * 100f) + " %");
+            tool.Hardness = SliderRow("Hardness", tool.Hardness, 0f, 1f, Mathf.RoundToInt(tool.Hardness * 100f) + " %");
         }
 
         // A label, a slider centred on the label's line, and the value.

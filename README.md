@@ -18,7 +18,7 @@ The window has:
 
 - **Tool** (icon buttons): Brush (drag to paint), Line (click the start, then the end), Eraser (drag to remove paint) and Clear part (click a part to remove all its paint). Select area, Area fill and Mirror mode are shown but not working yet. The icons are in `GameData/VesselPainter/Icons`.
 - **Layers**: the four paint layers with their colours. Click a colour field to select the layer and change its colour in the colour window. Hidden while the eraser is selected.
-- **Brush**: size (1 cm to 2 m) and strength. The eraser has its own strength, 100 % by default.
+- **Brush**: size (1 cm to 2 m), strength and hardness. Hardness is the part of the brush painted at full strength (80 % by default); the rest fades out to the edge. The eraser has its own strength, 100 % by default. At 100 % strength one pass gives solid colour.
 - **Undo** (the last 10 strokes, lines and clears) and **Clear craft** (click twice to confirm).
 
 Shortcuts while paint mode is on:

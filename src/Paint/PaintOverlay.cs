@@ -234,7 +234,9 @@ namespace VesselPainter.Paint
         // stroke: a drag stroke. A texel is raised only to the strongest value it has during the stroke, so frames that
         // overlap do not add paint on top of each other, and the stroke is painted at the cursor straight away.
         // Otherwise (line): each texel takes its weight from the nearest point in one call.
-        public void PaintPath(Vector3[] worldPoints, int channel, float worldRadius, float strength, bool stroke = false)
+        // hardness: the part of the radius painted at full strength (0 fades from the centre, 1 is a hard edge); the rest
+        // fades out smoothly to the edge.
+        public void PaintPath(Vector3[] worldPoints, int channel, float worldRadius, float strength, bool stroke = false, float hardness = 0.8f)
         {
             if (channel < 0 || channel > EraseChannel || strength <= 0f || worldRadius <= 0f || worldPoints.Length == 0)
             {
@@ -273,7 +275,7 @@ namespace VesselPainter.Paint
                     continue;
                 }
 
-                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, radiusSquared, strength, target, stroke))
+                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, radiusSquared, strength, target, stroke, hardness))
                 {
                     changed = true;
                 }
@@ -401,7 +403,7 @@ namespace VesselPainter.Paint
 
         // Paints the texels of one triangle that lie inside its UV area and inside the brush.
         private bool PaintTriangle(Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc,
-            Vector3[] centers, float radiusSquared, float strength, Color target, bool stroke)
+            Vector3[] centers, float radiusSquared, float strength, Color target, bool stroke, float hardness)
         {
             float denom = (ub.x - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (ub.y - ua.y);
             if (Mathf.Abs(denom) < 1e-12f)
@@ -455,14 +457,19 @@ namespace VesselPainter.Paint
                     }
 
                     int index = y * MaskSize + x;
-                    float falloff = 1f - nearest / radiusSquared;
+                    float falloff = Falloff(Mathf.Sqrt(nearest / radiusSquared), hardness);
                     if (stroke)
                     {
                         // Only the increase over what this stroke already gave this texel.
                         float reached = strength * falloff;
                         if (reached > strokeCover[index])
                         {
-                            texels[index] = Blend(texels[index], target, reached - strokeCover[index]);
+                            // Raising the stroke's cover from c0 to c1 blends the remaining difference by (c1 - c0) / (1 - c0),
+                            // so the texel ends where one blend by c1 from the start of the stroke would put it. Blending by
+                            // c1 - c0 alone multiplies the steps (50 % then 100 % gave 75 %), so full strength never got solid.
+                            float before = strokeCover[index];
+                            float amount = before < 1f ? (reached - before) / (1f - before) : 1f;
+                            texels[index] = Blend(texels[index], target, amount);
                             strokeCover[index] = reached;
                             changed = true;
                         }
@@ -475,6 +482,23 @@ namespace VesselPainter.Paint
             }
 
             return changed;
+        }
+
+        // Brush strength at a distance from the centre (0 at the centre, 1 at the edge): full inside the hard core, then a
+        // smooth fade to zero at the edge.
+        private static float Falloff(float distance, float hardness)
+        {
+            if (distance >= 1f)
+            {
+                return 0f;
+            }
+            if (distance <= hardness)
+            {
+                return 1f;
+            }
+
+            float t = (distance - hardness) / (1f - hardness);
+            return 1f - t * t * (3f - 2f * t);
         }
 
         // Moves the four weights towards the target channel. The weights stay between 0 and 1 and sum to at most 1.

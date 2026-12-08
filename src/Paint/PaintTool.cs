@@ -24,6 +24,7 @@ namespace VesselPainter.Paint
         public const float MaxRadius = 1f;
         public const float MinStrength = 0.02f;
         private const float DefaultStrength = 0.35f;
+        private const float DefaultHardness = 0.8f;
 
         // Line mode samples the screen between the two clicks this many pixels apart.
         private const float LineSampleSpacing = 4f;
@@ -59,6 +60,7 @@ namespace VesselPainter.Paint
         // The brush and line share one strength; the eraser has its own, at full strength by default.
         private float brushStrength = DefaultStrength;
         private float eraserStrength = 1f;
+        private float hardness = DefaultHardness;
         private Tool tool = Tool.Brush;
 
         public Tool CurrentTool
@@ -104,6 +106,13 @@ namespace VesselPainter.Paint
                     brushStrength = clamped;
                 }
             }
+        }
+
+        // The part of the brush radius painted at full strength; the rest fades to the edge. Shared by brush and eraser.
+        public float Hardness
+        {
+            get { return hardness; }
+            set { hardness = Mathf.Clamp01(value); }
         }
 
         public int UndoCount
@@ -691,7 +700,7 @@ namespace VesselPainter.Paint
                 if (overlay != null)
                 {
                     RememberBeforePaint(overlay);
-                    overlay.PaintPath(new[] { point }, PaintChannel, radius, Strength, true);
+                    overlay.PaintPath(new[] { point }, PaintChannel, radius, Strength, true, hardness);
                     strokeOverlays.Add(overlay);
                 }
             }
@@ -826,7 +835,7 @@ namespace VesselPainter.Paint
                 if (overlay != null)
                 {
                     RememberBeforePaint(overlay);
-                    overlay.PaintPath(pair.Value.ToArray(), PaintChannel, radius, strength, stroke);
+                    overlay.PaintPath(pair.Value.ToArray(), PaintChannel, radius, strength, stroke, hardness);
                     if (stroke)
                     {
                         strokeOverlays.Add(overlay);
