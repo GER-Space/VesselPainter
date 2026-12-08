@@ -868,8 +868,13 @@ namespace VesselPainter.Paint
             }
 
             Part part = FlightGlobals.GetPartUpwardsCached(renderer.gameObject);
-            if (part == null || part.symmetryCounterparts == null || part.symmetryCounterparts.Count == 0)
+            if (part == null)
             {
+                return;
+            }
+            if (part.symmetryCounterparts == null || part.symmetryCounterparts.Count == 0)
+            {
+                PaintSymmetricWithinPart(part, renderer, worldPoints, paintStrength, stroke);
                 return;
             }
 
@@ -889,6 +894,88 @@ namespace VesselPainter.Paint
                 }
                 PaintOne(match, mapped, paintStrength, stroke);
             }
+        }
+
+        // Mirror mode on a part without symmetry counterparts: the part is painted symmetrically onto itself, following the
+        // editor's symmetry setting (the same one used to place parts):
+        //   Radial, n copies: the stroke is repeated n times around the part's own axis, through its centre.
+        //   Mirror: the stroke is mirrored across a plane through the part's centre: left-right in the SPH,
+        //           front-back in the VAB, taken from the root part's axes.
+        // A copy of the stroke can land on another mesh of the part (some models split left and right), so every mesh of
+        // the part that the copies reach is painted with them.
+        private void PaintSymmetricWithinPart(Part part, MeshRenderer renderer, Vector3[] worldPoints, float paintStrength, bool stroke)
+        {
+            List<Vector3> copies = SymmetricCopies(part, worldPoints);
+            if (copies.Count == 0)
+            {
+                return;
+            }
+
+            foreach (MeshRenderer candidate in part.GetComponentsInChildren<MeshRenderer>())
+            {
+                if (candidate == null || !candidate.enabled || !candidate.gameObject.activeInHierarchy
+                    || candidate.gameObject.name == PaintOverlay.ObjectName || !MeshPicker.IsReadable(candidate)
+                    || FlightGlobals.GetPartUpwardsCached(candidate.gameObject) != part)
+                {
+                    continue;
+                }
+
+                Bounds reach = candidate.bounds;
+                reach.Expand(radius * 2f);
+                var near = new List<Vector3>();
+                foreach (Vector3 copy in copies)
+                {
+                    if (reach.Contains(copy))
+                    {
+                        near.Add(copy);
+                    }
+                }
+                if (near.Count > 0)
+                {
+                    PaintOne(candidate, near.ToArray(), paintStrength, stroke);
+                }
+            }
+        }
+
+        // The stroke's points copied by the editor's symmetry setting, without the original points.
+        private static List<Vector3> SymmetricCopies(Part part, Vector3[] worldPoints)
+        {
+            var copies = new List<Vector3>();
+            EditorLogic editor = EditorLogic.fetch;
+            Part root = EditorLogic.RootPart;
+            if (editor == null || root == null)
+            {
+                return copies;
+            }
+
+            Vector3 center = part.transform.position;
+            if (editor.symmetryMethod == SymmetryMethod.Mirror)
+            {
+                if (editor.symmetryMode < 1)
+                {
+                    return copies; // mirror symmetry is off
+                }
+
+                Vector3 normal = EditorDriver.editorFacility == EditorFacility.SPH ? root.transform.right : root.transform.forward;
+                foreach (Vector3 point in worldPoints)
+                {
+                    copies.Add(point - 2f * Vector3.Dot(point - center, normal) * normal);
+                }
+                return copies;
+            }
+
+            // Radial: symmetryMode is the number of copies minus one (1, 2, 3, 4, 6 or 8 copies).
+            int count = editor.symmetryMode + 1;
+            Vector3 axis = part.transform.up;
+            for (int k = 1; k < count; k++)
+            {
+                Quaternion turn = Quaternion.AngleAxis(360f * k / count, axis);
+                foreach (Vector3 point in worldPoints)
+                {
+                    copies.Add(center + turn * (point - center));
+                }
+            }
+            return copies;
         }
 
         private void PaintOne(MeshRenderer renderer, Vector3[] worldPoints, float paintStrength, bool stroke)

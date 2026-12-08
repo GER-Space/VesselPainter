@@ -93,7 +93,7 @@ namespace VesselPainter.UI
 
             tool.MirrorMode = GUILayout.Toggle(tool.MirrorMode,
                 ContentWithText("mirror", tool.MirrorMode ? " Mirror mode: on" : " Mirror mode: off",
-                    "Mirror mode: paint, erase and clear the symmetry counterparts of a part too"),
+                    "Mirror mode: symmetry counterparts get the same paint; a part without counterparts is painted symmetrically onto itself, by the editor's symmetry setting"),
                 GUI.skin.button, GUILayout.Height(ActionButtonHeight));
         }
 
