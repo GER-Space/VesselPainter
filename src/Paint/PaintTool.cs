@@ -26,6 +26,8 @@ namespace VesselPainter.Paint
         // Line mode samples the screen between the two clicks this many pixels apart.
         private const float LineSampleSpacing = 4f;
         private const int MaxLineSamples = 400;
+        // Spacing of the dots in the line preview, in pixels.
+        private const float LinePreviewSpacing = 6f;
 
         // While paint mode is on, KSP's own part picking and gizmo tools are locked, so clicks on the vessel
         // paint or start a line instead of picking up the part.
@@ -122,7 +124,60 @@ namespace VesselPainter.Paint
             if (paintMode)
             {
                 DrawLayerBar();
+
+                if (lineStartSet)
+                {
+                    DrawLinePreview();
+                }
             }
+        }
+
+        // Dots along the screen line from the start point to the mouse, in the colour of the selected layer.
+        // The paint lands on the surfaces this line passes over.
+        private void DrawLinePreview()
+        {
+            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
+            {
+                return;
+            }
+
+            Vector3 startScreen = EditorCamera.Instance.cam.WorldToScreenPoint(lineStart);
+            if (startScreen.z < 0f)
+            {
+                return; // the start point is behind the camera
+            }
+
+            Vector2 from = new Vector2(startScreen.x, Screen.height - startScreen.y);
+            Vector2 to = new Vector2(Input.mousePosition.x, Screen.height - Input.mousePosition.y);
+            float length = Vector2.Distance(from, to);
+            int steps = Mathf.Clamp(Mathf.CeilToInt(length / LinePreviewSpacing), 1, MaxLineSamples);
+
+            Color previous = GUI.color;
+            Color colour = palette[layer];
+            Texture2D white = Texture2D.whiteTexture;
+
+            // Dark outline first, so the line stays visible on light and dark surfaces.
+            GUI.color = Color.black;
+            for (int i = 0; i <= steps; i++)
+            {
+                Vector2 p = Vector2.Lerp(from, to, (float)i / steps);
+                GUI.DrawTexture(new Rect(p.x - 3f, p.y - 3f, 6f, 6f), white);
+            }
+
+            GUI.color = new Color(colour.r, colour.g, colour.b, 1f);
+            for (int i = 0; i <= steps; i++)
+            {
+                Vector2 p = Vector2.Lerp(from, to, (float)i / steps);
+                GUI.DrawTexture(new Rect(p.x - 2f, p.y - 2f, 4f, 4f), white);
+            }
+
+            // Start marker.
+            GUI.color = Color.white;
+            GUI.DrawTexture(new Rect(from.x - 6f, from.y - 6f, 12f, 12f), white);
+            GUI.color = new Color(colour.r, colour.g, colour.b, 1f);
+            GUI.DrawTexture(new Rect(from.x - 4f, from.y - 4f, 8f, 8f), white);
+
+            GUI.color = previous;
         }
 
         private static bool IsShiftHeld()
