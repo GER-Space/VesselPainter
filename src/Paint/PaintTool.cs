@@ -170,9 +170,19 @@ namespace VesselPainter.Paint
             }
 
             Transform view = EditorCamera.Instance.cam.transform;
-            Quaternion turn = Quaternion.AngleAxis(-angle, view.forward);
+            Quaternion turn = Quaternion.AngleAxis(-(angle + lineAngle), view.forward);
             right = turn * view.right;
             up = turn * view.up;
+        }
+
+        // While a line is painted or previewed: the line's direction on the screen, in degrees counter-clockwise from the
+        // right. The brush turns with it, so its sideways axis runs along the line; Angle is added on top.
+        private float lineAngle;
+
+        private static float ScreenAngle(Vector2 from, Vector2 to)
+        {
+            Vector2 direction = to - from;
+            return direction.sqrMagnitude > 1e-4f ? Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg : 0f;
         }
 
         // Where the brush outline is drawn: the point on the craft under the mouse, while a brush tool is active.
@@ -652,7 +662,10 @@ namespace VesselPainter.Paint
 
             Camera cam = EditorCamera.Instance.cam;
             Vector3 right, up;
+            // With a line pending, the outline shows the brush turned along the line to the mouse.
+            lineAngle = lineStartSet ? ScreenAngle(cam.WorldToScreenPoint(lineStart), Input.mousePosition) : 0f;
             BrushAxes(out right, out up);
+            lineAngle = 0f;
             if (right == Vector3.zero)
             {
                 right = cam.transform.right;
@@ -1259,6 +1272,20 @@ namespace VesselPainter.Paint
 
         // Paints along the screen between two points, so the line follows the surfaces it passes over, across parts.
         private void PaintScreenLine(Vector2 from, Vector2 to, float strength, bool stroke)
+        {
+            // A line turns the brush to follow it; a drag stroke keeps the brush as set.
+            lineAngle = stroke ? 0f : ScreenAngle(from, to);
+            try
+            {
+                PaintScreenLineSamples(from, to, strength, stroke);
+            }
+            finally
+            {
+                lineAngle = 0f;
+            }
+        }
+
+        private void PaintScreenLineSamples(Vector2 from, Vector2 to, float strength, bool stroke)
         {
             float length = Vector2.Distance(from, to);
             int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSampleSpacing), 1, MaxLineSamples);

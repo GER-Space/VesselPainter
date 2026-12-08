@@ -188,6 +188,7 @@ namespace VesselPainter.UI
             if (tool.Shape != PaintOverlay.BrushShape.Round)
             {
                 // A star repeats every 72 degrees, the other shapes every 90; the slider covers half a turn for all.
+                // For a line, the brush follows the line's direction and this angle is added on top.
                 tool.Angle = SliderRow("Angle", tool.Angle, 0f, 179f, Mathf.RoundToInt(tool.Angle) + " °");
             }
 
