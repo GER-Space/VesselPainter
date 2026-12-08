@@ -192,12 +192,23 @@ namespace VesselPainter.Paint
             return mask.EncodeToPNG();
         }
 
+        // Decodes the PNG into a temporary texture, then copies the pixels into the mask the same way painting does.
+        // Loading straight into the mask replaced its data, so restored paint was not drawn after a second load.
         public void LoadMask(byte[] png)
         {
-            bool loaded = mask.LoadImage(png);
-            mask.wrapMode = TextureWrapMode.Clamp;
-            mask.filterMode = FilterMode.Bilinear;
-            texels = mask.GetPixels32();
+            var decoded = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
+            if (!decoded.LoadImage(png) || decoded.width != MaskSize || decoded.height != MaskSize)
+            {
+                Log.UserWarning("mask load: not a " + MaskSize + "x" + MaskSize + " mask, " + decoded.width + "x" + decoded.height + " ignored");
+                Object.Destroy(decoded);
+                return;
+            }
+
+            texels = decoded.GetPixels32();
+            Object.Destroy(decoded);
+            mask.SetPixels32(texels);
+            mask.Apply(false);
+
             int painted = 0;
             foreach (Color32 c in texels)
             {
@@ -206,7 +217,7 @@ namespace VesselPainter.Paint
                     painted++;
                 }
             }
-            Log.UserInfo("mask load: " + loaded + ", " + mask.width + "x" + mask.height + ", " + painted + " texels with paint, png " + png.Length + " bytes");
+            Log.UserInfo("mask load: " + MaskSize + "x" + MaskSize + ", " + painted + " texels with paint, png " + png.Length + " bytes");
             Dirty = false;
         }
 
