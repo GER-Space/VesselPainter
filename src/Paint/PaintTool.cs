@@ -10,7 +10,7 @@ namespace VesselPainter.Paint
     //   C            change the colour of the selected layer
     //   [ and ]      smaller / larger brush
     //   Left mouse   paint while paint mode is on, outside the colour window and the layer bar; the stroke follows the mouse
-    //   Shift+click  set the start of a line, then Shift+click again on the same part to paint the line
+    //   Shift+click  set the start of a line, then Shift+click again to paint the line across the parts it passes over
     //   Escape       cancel a pending line
     public class PaintTool : MonoBehaviour
     {
@@ -22,6 +22,10 @@ namespace VesselPainter.Paint
         private const float LayerBarSpacing = 44f;
         private const float LayerBarTop = 170f;
         private const float LayerBarRightMargin = 20f;
+
+        // Line mode samples the screen between the two clicks this many pixels apart.
+        private const float LineSampleSpacing = 4f;
+        private const int MaxLineSamples = 400;
 
         // While paint mode is on, KSP's own part picking and gizmo tools are locked, so clicks on the vessel
         // paint or start a line instead of picking up the part.
@@ -53,7 +57,6 @@ namespace VesselPainter.Paint
 
         // Line mode: start point of a line waiting for its end.
         private bool lineStartSet;
-        private MeshRenderer lineRenderer;
         private Vector3 lineStart;
 
         private void Update()
@@ -195,7 +198,7 @@ namespace VesselPainter.Paint
         {
             MeshRenderer renderer;
             Vector3 point;
-            if (!TryPickUnderMouse(out renderer, out point))
+            if (!TryPickAtScreen(Input.mousePosition, out renderer, out point))
             {
                 return;
             }
@@ -237,12 +240,12 @@ namespace VesselPainter.Paint
             loggedStroke = false;
         }
 
-        // Line mode: the first click sets the start, the second click on the same part paints the line.
+        // Line mode: the first click sets the start, the second click paints the line.
         private void LineClick()
         {
             MeshRenderer renderer;
             Vector3 point;
-            if (!TryPickUnderMouse(out renderer, out point))
+            if (!TryPickAtScreen(Input.mousePosition, out renderer, out point))
             {
                 return;
             }
@@ -250,34 +253,57 @@ namespace VesselPainter.Paint
             if (!lineStartSet)
             {
                 lineStartSet = true;
-                lineRenderer = renderer;
                 lineStart = point;
                 Log.UserInfo("line start set on " + renderer.name);
                 return;
             }
 
-            if (renderer != lineRenderer)
+            PaintScreenLine(EditorCamera.Instance.cam.WorldToScreenPoint(lineStart), Input.mousePosition);
+            CancelLine();
+        }
+
+        // Paints along the screen between two points, so the line follows the surfaces it passes over, across parts.
+        private void PaintScreenLine(Vector2 from, Vector2 to)
+        {
+            float length = Vector2.Distance(from, to);
+            int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSampleSpacing), 1, MaxLineSamples);
+
+            var hitsByRenderer = new Dictionary<MeshRenderer, List<Vector3>>();
+            for (int i = 0; i <= steps; i++)
             {
-                Log.UserWarning("line end must be on the same part as the start; Escape cancels the line");
-                return;
+                MeshRenderer renderer;
+                Vector3 point;
+                if (!TryPickAtScreen(Vector2.Lerp(from, to, (float)i / steps), out renderer, out point))
+                {
+                    continue;
+                }
+
+                List<Vector3> points;
+                if (!hitsByRenderer.TryGetValue(renderer, out points))
+                {
+                    points = new List<Vector3>();
+                    hitsByRenderer[renderer] = points;
+                }
+                points.Add(point);
             }
 
-            PaintOverlay overlay = GetOrCreateOverlay(renderer);
-            if (overlay != null)
+            foreach (KeyValuePair<MeshRenderer, List<Vector3>> pair in hitsByRenderer)
             {
-                overlay.PaintSegment(lineStart, point, layer, radius, StrokeStrength);
+                PaintOverlay overlay = GetOrCreateOverlay(pair.Key);
+                if (overlay != null)
+                {
+                    overlay.PaintPath(pair.Value.ToArray(), layer, radius, StrokeStrength);
+                }
             }
-            CancelLine();
         }
 
         private void CancelLine()
         {
             lineStartSet = false;
-            lineRenderer = null;
         }
 
-        // Finds the visible part mesh under the mouse and the world point where the ray hits it.
-        private bool TryPickUnderMouse(out MeshRenderer bestRenderer, out Vector3 bestPoint)
+        // Finds the visible part mesh under a screen point and the world point where the ray hits it.
+        private bool TryPickAtScreen(Vector2 screenPoint, out MeshRenderer bestRenderer, out Vector3 bestPoint)
         {
             bestRenderer = null;
             bestPoint = Vector3.zero;
@@ -287,7 +313,7 @@ namespace VesselPainter.Paint
                 return false;
             }
 
-            Ray ray = EditorCamera.Instance.cam.ScreenPointToRay(Input.mousePosition);
+            Ray ray = EditorCamera.Instance.cam.ScreenPointToRay(screenPoint);
 
             // The ray only finds the part. The paint point comes from the part's visible meshes (see MeshPicker).
             RaycastHit hit;
