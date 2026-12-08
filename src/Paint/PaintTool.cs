@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using KSP.UI;
+using KSP.UI.Screens;
 using UnityEngine;
 using VesselPainter.UI;
 
