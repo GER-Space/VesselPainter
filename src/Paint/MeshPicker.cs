@@ -29,6 +29,7 @@ namespace VesselPainter.Paint
         }
 
         // Closest hit of the ray on this renderer's mesh. worldPoint is in world space; distance is from the ray origin.
+        // The triangles are moved to world space first, so the ray and the mesh are compared in the same space.
         public static bool TryPick(Ray worldRay, MeshRenderer renderer, out Vector3 worldPoint, out float distance)
         {
             worldPoint = Vector3.zero;
@@ -40,34 +41,35 @@ namespace VesselPainter.Paint
                 return false;
             }
 
-            MeshData data = GetData(filter.sharedMesh);
-            Transform transform = renderer.transform;
-            Vector3 origin = transform.InverseTransformPoint(worldRay.origin);
-            Vector3 direction = transform.InverseTransformDirection(worldRay.direction);
-
-            if (!data.Bounds.IntersectRay(new Ray(origin, direction)))
+            if (!renderer.bounds.IntersectRay(worldRay))
             {
                 return false;
+            }
+
+            MeshData data = GetData(filter.sharedMesh);
+            Transform transform = renderer.transform;
+            var worldVertices = new Vector3[data.Vertices.Length];
+            for (int i = 0; i < worldVertices.Length; i++)
+            {
+                worldVertices[i] = transform.TransformPoint(data.Vertices[i]);
             }
 
             bool hit = false;
             for (int i = 0; i < data.Triangles.Length; i += 3)
             {
                 float t;
-                if (!IntersectTriangle(origin, direction,
-                        data.Vertices[data.Triangles[i]],
-                        data.Vertices[data.Triangles[i + 1]],
-                        data.Vertices[data.Triangles[i + 2]], out t))
+                if (!IntersectTriangle(worldRay.origin, worldRay.direction,
+                        worldVertices[data.Triangles[i]],
+                        worldVertices[data.Triangles[i + 1]],
+                        worldVertices[data.Triangles[i + 2]], out t))
                 {
                     continue;
                 }
 
-                Vector3 point = transform.TransformPoint(origin + direction * t);
-                float worldDistance = Vector3.Distance(worldRay.origin, point);
-                if (worldDistance < distance)
+                if (t < distance)
                 {
-                    distance = worldDistance;
-                    worldPoint = point;
+                    distance = t;
+                    worldPoint = worldRay.origin + worldRay.direction * t;
                     hit = true;
                 }
             }
