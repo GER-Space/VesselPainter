@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 using UnityEngine;
 
 namespace VesselPainter.Paint
@@ -13,7 +14,7 @@ namespace VesselPainter.Paint
         // Longest triangle edge in the overlay mesh, in metres on the part. Smaller gives finer strokes and more memory.
         private const float TargetEdgeMetres = 0.02f;
         // Upper limit for vertices in one overlay mesh. Very large parts stay coarser above this.
-        private const int MaxVertices = 200000;
+        private const int MaxVertices = 60000;
         private const int MaxSplitPasses = 8;
 
         public readonly MeshRenderer Source;
@@ -23,6 +24,7 @@ namespace VesselPainter.Paint
         private readonly Mesh mesh;
         private readonly Vector3[] vertices;
         private readonly Color[] weights;
+        private readonly Bounds localBounds;
 
         public PaintOverlay(MeshRenderer source, Shader shader, Color[] palette)
         {
@@ -30,12 +32,26 @@ namespace VesselPainter.Paint
 
             Mesh sourceMesh = source.GetComponent<MeshFilter>().sharedMesh;
             float maxEdgeLocal = TargetEdgeMetres / MaxScale(source.transform);
+
+            var timer = Stopwatch.StartNew();
             mesh = BuildPaintMesh(sourceMesh, maxEdgeLocal, MaxVertices);
             mesh.name = "VesselPainterOverlayMesh";
 
             vertices = mesh.vertices;
             weights = new Color[vertices.Length];
             mesh.colors = weights;
+            localBounds = mesh.bounds;
+            timer.Stop();
+
+            VesselPainter.Log.UserInfo("paint overlay for " + source.name + ": " + vertices.Length + " vertices, built in " + timer.ElapsedMilliseconds + " ms");
+
+            if (mesh.uv.Length == vertices.Length)
+            {
+                UvLayout.Result layout = UvLayout.Build(mesh.uv, AllTriangles(mesh));
+                mesh.SetUVs(1, layout.Uv);
+                VesselPainter.Log.UserInfo("uv1 for " + source.name + ": " + layout.Islands + " islands, "
+                    + (layout.Overlapping ? (layout.Packed ? "overlap, packed at scale " + layout.Scale : "overlap, could not pack") : "no overlap"));
+            }
 
             overlayObject = new GameObject(ObjectName);
             overlayObject.layer = source.gameObject.layer;
@@ -81,6 +97,16 @@ namespace VesselPainter.Paint
             Vector3 localPoint = transform.InverseTransformPoint(worldPoint);
             float localRadius = worldRadius / MaxScale(transform);
             float radiusSquared = localRadius * localRadius;
+
+            // Skip the vertex loop when the brush cannot reach the mesh at all.
+            Vector3 nearest = new Vector3(
+                Mathf.Clamp(localPoint.x, localBounds.min.x, localBounds.max.x),
+                Mathf.Clamp(localPoint.y, localBounds.min.y, localBounds.max.y),
+                Mathf.Clamp(localPoint.z, localBounds.min.z, localBounds.max.z));
+            if ((nearest - localPoint).sqrMagnitude >= radiusSquared)
+            {
+                return;
+            }
 
             Color target = UnitColor(channel);
             bool changed = false;
@@ -272,6 +298,16 @@ namespace VesselPainter.Paint
             int low = Mathf.Min(a, b);
             int high = Mathf.Max(a, b);
             edges.Add(((long)low << 32) | (uint)high);
+        }
+
+        private static int[] AllTriangles(Mesh mesh)
+        {
+            var triangles = new List<int>();
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                triangles.AddRange(mesh.GetTriangles(s));
+            }
+            return triangles.ToArray();
         }
 
         private static float MaxScale(Transform transform)

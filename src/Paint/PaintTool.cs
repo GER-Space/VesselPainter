@@ -37,6 +37,7 @@ namespace VesselPainter.Paint
         private float radius = 0.05f;
         private bool warnedNotReadable;
         private bool warnedNoMesh;
+        private bool loggedStroke;
 
         private void Update()
         {
@@ -58,6 +59,11 @@ namespace VesselPainter.Paint
 
             if (Input.GetKeyDown(KeyCode.LeftBracket)) radius = Mathf.Max(MinRadius, radius * 0.8f);
             if (Input.GetKeyDown(KeyCode.RightBracket)) radius = Mathf.Min(MaxRadius, radius * 1.25f);
+
+            if (!Input.GetMouseButton(0))
+            {
+                loggedStroke = false;
+            }
 
             if (!paintMode || !Input.GetMouseButton(0) || IsOverUi())
             {
@@ -202,6 +208,16 @@ namespace VesselPainter.Paint
                     Log.UserWarning("no visible mesh under the cursor on part " + part.name);
                 }
                 return;
+            }
+
+            if (!loggedStroke)
+            {
+                // Compare the mouse position with where the hit point projects on screen. They should match.
+                loggedStroke = true;
+                Vector3 projected = EditorCamera.Instance.cam.WorldToScreenPoint(bestPoint);
+                Log.UserInfo("stroke: mouse " + Input.mousePosition + ", hit projects to " + projected + ", renderer " + bestRenderer.name + " of part " + part.name
+                    + ", lossyScale " + bestRenderer.transform.lossyScale + ", localScale " + bestRenderer.transform.localScale
+                    + ", mesh " + bestRenderer.GetComponent<MeshFilter>().sharedMesh.name);
             }
 
             PaintOverlay overlay = GetOrCreateOverlay(bestRenderer);
