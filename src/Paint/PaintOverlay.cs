@@ -182,9 +182,8 @@ namespace VesselPainter.Paint
             }
         }
 
-        // A normal map that leaves the surface flat. The shader reads it like KSP stores normal maps (DXT5nm): x from
-        // alpha, y from green, so flat is alpha 0.5 and green 0.5. Red is 1, so the texture is also flat for Unity's own
-        // UnpackNormal (x = red times alpha). An earlier texture with x away from 0.5 tilted the normals and made parts
+        // A normal map that leaves the surface flat: alpha 0.5 and green 0.5, which the shader reads as DXT5nm (x from
+        // alpha, y from green), so flat. Red is 1, so it is also flat for Unity's own UnpackNormal (x = red times alpha). An earlier texture with x away from 0.5 tilted the normals and made parts
         // without a normal map (such as nose cones) look dented.
         private static Texture2D flatNormal;
 

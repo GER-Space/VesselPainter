@@ -4,8 +4,8 @@
 // set up by the paint tool.
 //
 // The surface detail comes from the part's own material, copied by the paint tool, on the part's UVs (UV0):
-//   _BumpMap   normal map, so the paint follows the part's bumps and panel lines (read like KSP stores them: DXT5nm,
-//              x in alpha, y in green)
+//   _BumpMap   normal map, so the paint follows the part's bumps and panel lines (DXT5nm with x in alpha, or plain
+//              RGB with x in red, told apart by the alpha)
 //   _GlossTex  gloss: its alpha (KSP's specular shaders keep it in the alpha of _MainTex), or its brightness when
 //              _GlossFromRgb is 1 (the separate _SpecMap of KSP/Bumped Specular (Mapped))
 //   _SpecColor, _Shininess  specular colour and size of the highlight
@@ -65,12 +65,16 @@ Shader "Hidden/VesselPainter/PaintMask"
             float3 paint = (_Color0.rgb * m.r + _Color1.rgb * m.g + _Color2.rgb * m.b + _Color3.rgb * m.a) / max(w, 1e-5);
 
             o.Albedo = paint;
-            // KSP converts part normal maps (_NRM) to the DXT5nm layout: x in alpha, y in green. Unity 2019's UnpackNormal
-            // reads x as red times alpha, which is only right when red is 1; on KSP's textures it tilted the paint's
-            // normals and gave a light and a dark half on parts with mirrored UVs (seen on the BACC Thumper).
+            // Parts come with two normal map layouts, and y is in green in both:
+            //   DXT5nm (KSP's DDS normal maps, _NRM textures): x in alpha. Red is not 1, so Unity 2019's UnpackNormal
+            //     (x = red times alpha) tilted the normals: a light and a dark half on mirrored UVs (BACC Thumper).
+            //   Plain RGB (for example PNG normal maps without _NRM, such as the rocket nose cones): x in red, alpha 1.
+            // In DXT5nm, alpha is x and is practically never 1 (that would be a surface facing fully sideways), so an
+            // alpha of 1 means the plain layout.
             fixed4 packed = tex2D(_BumpMap, IN.uv_BumpMap);
             fixed3 normal;
-            normal.xy = packed.ag * 2 - 1;
+            normal.x = (packed.a < 0.99 ? packed.a : packed.r) * 2 - 1;
+            normal.y = packed.g * 2 - 1;
             normal.z = sqrt(1 - saturate(dot(normal.xy, normal.xy)));
             o.Normal = normal;
             fixed4 gloss = tex2D(_GlossTex, IN.uv_GlossTex);
