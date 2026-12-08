@@ -66,3 +66,7 @@ Requires Visual Studio (or Build Tools) with .NET desktop build tools, and a KSP
     ./build.sh -c Debug      # Debug build
 
 KSP location: `--ksp-root`, else the `KSPRoot` environment variable, else `C:\Git\Kerbal Space Program`.
+
+## License
+
+VesselPainter is released under the [MIT License](LICENSE). A copy is included in `GameData/VesselPainter/LICENSE.txt`, so it ships with the mod.
