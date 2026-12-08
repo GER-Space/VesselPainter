@@ -176,6 +176,17 @@ namespace VesselPainter.Paint
             }
         }
 
+        // Diagnostic: whether the overlay can be drawn.
+        public string Describe()
+        {
+            MeshRenderer r = overlayObject != null ? overlayObject.GetComponent<MeshRenderer>() : null;
+            return "overlay active " + (overlayObject != null && overlayObject.activeInHierarchy)
+                + ", renderer enabled " + (r != null && r.enabled)
+                + ", shader " + (material != null && material.shader != null ? material.shader.name : "none")
+                + ", source enabled " + (Source != null && Source.enabled)
+                + ", source active " + (Source != null && Source.gameObject.activeInHierarchy);
+        }
+
         public byte[] EncodeMask()
         {
             return mask.EncodeToPNG();

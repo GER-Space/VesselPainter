@@ -538,6 +538,7 @@ namespace VesselPainter.Paint
                 PaintCache.TryLoadMask(overlay);
             }
             overlays[target] = overlay;
+            Log.UserInfo("overlay for " + target.gameObject.name + ": " + overlay.Describe());
             return overlay;
         }
 
