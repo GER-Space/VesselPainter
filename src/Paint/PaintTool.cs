@@ -67,6 +67,17 @@ namespace VesselPainter.Paint
         private bool lineStartSet;
         private Vector3 lineStart;
 
+        private void Start()
+        {
+            GameEvents.onEditorLoad.Add(OnEditorLoad);
+            RestoreFromCache();
+        }
+
+        private void OnEditorLoad(ShipConstruct ship, CraftBrowserDialog.LoadType type)
+        {
+            RestoreFromCache();
+        }
+
         private void Update()
         {
             if (Input.GetKeyDown(KeyCode.P))
@@ -197,6 +208,7 @@ namespace VesselPainter.Paint
             {
                 palette[index] = color;
                 ApplyPalette();
+                PaintCache.SavePalette(palette);
             });
         }
 
@@ -297,6 +309,10 @@ namespace VesselPainter.Paint
 
         private void EndStroke()
         {
+            if (strokeActive)
+            {
+                SaveDirty();
+            }
             if (strokeActive && strokeSamples > 0)
             {
                 Log.UserInfo("drag summary: " + strokeSamples + " samples, " + strokeHits + " hit the model");
@@ -336,6 +352,7 @@ namespace VesselPainter.Paint
             strokeSamples = 0;
             strokeHits = 0;
             PaintScreenLine(EditorCamera.Instance.cam.WorldToScreenPoint(lineStart), Input.mousePosition, Strength, false);
+            SaveDirty();
             Log.UserInfo("line summary: " + strokeSamples + " samples, " + strokeHits + " hit the model");
             strokeSamples = 0;
             strokeHits = 0;
@@ -497,8 +514,89 @@ namespace VesselPainter.Paint
             }
 
             overlay = new PaintOverlay(target, shader, palette);
+            Part part = FlightGlobals.GetPartUpwardsCached(target.gameObject);
+            if (part != null)
+            {
+                overlay.PartId = part.persistentId;
+                overlay.RendererPath = RendererPath(target, part);
+                PaintCache.TryLoadMask(overlay);
+            }
             overlays[target] = overlay;
             return overlay;
+        }
+
+        // The path of a renderer inside its part, used as its key in the paint cache.
+        private static string RendererPath(MeshRenderer renderer, Part part)
+        {
+            var names = new List<string>();
+            Transform t = renderer.transform;
+            while (t != null && t != part.transform)
+            {
+                names.Add(t.name);
+                t = t.parent;
+            }
+            names.Reverse();
+            return string.Join("/", names.ToArray());
+        }
+
+        // Writes the masks that changed since they were last saved, and the palette.
+        private void SaveDirty()
+        {
+            bool any = false;
+            foreach (PaintOverlay overlay in overlays.Values)
+            {
+                if (overlay != null && overlay.Dirty && overlay.RendererPath != null)
+                {
+                    PaintCache.SaveMask(overlay);
+                    overlay.ClearDirty();
+                    any = true;
+                }
+            }
+            if (any)
+            {
+                PaintCache.SavePalette(palette);
+            }
+        }
+
+        // Loads the palette and the paint of every cached part that is in the ship.
+        private void RestoreFromCache()
+        {
+            if (EditorLogic.fetch == null || EditorLogic.fetch.ship == null)
+            {
+                return;
+            }
+
+            if (PaintCache.TryLoadPalette(palette))
+            {
+                ApplyPalette();
+            }
+
+            HashSet<uint> ids = PaintCache.CachedPartIds();
+            if (ids.Count == 0)
+            {
+                return;
+            }
+
+            foreach (Part part in EditorLogic.fetch.ship.Parts)
+            {
+                if (part == null || !ids.Contains(part.persistentId))
+                {
+                    continue;
+                }
+
+                foreach (MeshRenderer renderer in part.GetComponentsInChildren<MeshRenderer>())
+                {
+                    if (renderer == null || renderer.gameObject.name == PaintOverlay.ObjectName || !MeshPicker.IsReadable(renderer))
+                    {
+                        continue;
+                    }
+
+                    if (PaintCache.HasMask(part.persistentId, RendererPath(renderer, part)))
+                    {
+                        GetOrCreateOverlay(renderer);
+                    }
+                }
+            }
         }
 
         private static void SetPaintLock(bool locked)
@@ -515,6 +613,8 @@ namespace VesselPainter.Paint
 
         private void OnDestroy()
         {
+            GameEvents.onEditorLoad.Remove(OnEditorLoad);
+            SaveDirty();
             SetPaintLock(false);
             foreach (PaintOverlay overlay in overlays.Values)
             {

@@ -23,13 +23,20 @@ namespace VesselPainter.Paint
         private readonly Material material;
         private readonly Mesh mesh;
         private readonly Texture2D mask;
-        private readonly Color32[] texels;
+        private Color32[] texels;
         private readonly Vector3[] vertices;
         private readonly Vector2[] uv1;
         private readonly int[] triangles;
 
         // Strongest weight each texel has received during the current stroke. Cleared when the stroke ends.
         private float[] strokeCover;
+
+        // Where this overlay is kept in the paint cache: the part's persistentId and the renderer's path in the part.
+        public uint PartId;
+        public string RendererPath;
+
+        // True when the mask has changed since it was last saved.
+        public bool Dirty { get; private set; }
 
         public PaintOverlay(MeshRenderer source, Shader shader, Color[] palette)
         {
@@ -164,7 +171,27 @@ namespace VesselPainter.Paint
             {
                 mask.SetPixels32(texels);
                 mask.Apply(false);
+                Dirty = true;
             }
+        }
+
+        public byte[] EncodeMask()
+        {
+            return mask.EncodeToPNG();
+        }
+
+        public void LoadMask(byte[] png)
+        {
+            mask.LoadImage(png);
+            mask.wrapMode = TextureWrapMode.Clamp;
+            mask.filterMode = FilterMode.Bilinear;
+            texels = mask.GetPixels32();
+            Dirty = false;
+        }
+
+        public void ClearDirty()
+        {
+            Dirty = false;
         }
 
         // Called when a drag stroke ends, so the next stroke starts from nothing.
