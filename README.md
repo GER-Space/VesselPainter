@@ -50,13 +50,14 @@ The colour window is in `src/UI/ColorPickerWindow.cs`. It follows the layout of 
 
 ## Shader bundle
 
-`Shaders/PaintMask.shader` has to be built into `GameData/VesselPainter/Shaders/vesselpainter.bundle` in the Unity editor, using the same Unity version as KSP (2019.4 for KSP 1.12).
+`Shaders/PaintMask.shader` is built into one AssetBundle per platform KSP runs on, in the Unity editor, with the same Unity version as KSP (2019.4 for KSP 1.12):
 
-1. Copy `Shaders/PaintMask.shader` and `Unity/Editor/VesselPainterBundleBuilder.cs` into the Assets folder of a Unity 2019.4 project.
-2. Select the shader in the Project window.
-3. Choose `Assets > VesselPainter > Build Shader Bundle`. The first time, pick the KSP folder.
+1. Put `Unity/Editor/VesselPainterBundleBuilder.cs` into an `Editor` folder of a Unity 2019.4 project with Mac Build Support and Linux Build Support installed (Unity Hub, Installs, Add modules).
+2. Choose `Assets > VesselPainter > Build Shader Bundles`. The first time, pick the VesselPainter Git folder (`Assets > VesselPainter > Choose Git Folder` changes it later).
 
-The bundle must contain the shader `Hidden/VesselPainter/PaintMask`, which the code loads.
+The builder copies the shader from the Git folder into the project, then writes `vesselpainter-windows.bundle` (Direct3D 11, OpenGL Core), `vesselpainter-macos.bundle` (Metal, OpenGL Core) and `vesselpainter-linux.bundle` (OpenGL Core, Vulkan) to `GameData/VesselPainter/Shaders` in the Git folder. `build.sh` copies them into KSP with the rest of GameData, and the mod loads the one for its platform. A platform whose Build Support is not installed is skipped and named in the result.
+
+The bundles must contain the shader `Hidden/VesselPainter/PaintMask`, which the code loads.
 
 ## Building
 
