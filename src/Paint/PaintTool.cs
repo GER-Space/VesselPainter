@@ -323,7 +323,12 @@ namespace VesselPainter.Paint
                 return;
             }
 
+            strokeSamples = 0;
+            strokeHits = 0;
             PaintScreenLine(EditorCamera.Instance.cam.WorldToScreenPoint(lineStart), Input.mousePosition, Strength);
+            Log.UserInfo("line summary: " + strokeSamples + " samples, " + strokeHits + " hit the model");
+            strokeSamples = 0;
+            strokeHits = 0;
             CancelLine();
         }
 
@@ -348,18 +353,12 @@ namespace VesselPainter.Paint
             {
                 MeshRenderer renderer;
                 Vector3 point;
-                if (strokeActive)
-                {
-                    strokeSamples++;
-                }
+                strokeSamples++;
                 if (!TryPickAtScreen(Vector2.Lerp(from, to, (float)i / steps), out renderer, out point, fallback))
                 {
                     continue;
                 }
-                if (strokeActive)
-                {
-                    strokeHits++;
-                }
+                strokeHits++;
 
                 List<Vector3> points;
                 if (!hitsByRenderer.TryGetValue(renderer, out points))
