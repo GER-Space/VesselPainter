@@ -186,6 +186,21 @@ namespace VesselPainter.Paint
             }
         }
 
+        // Copy of the current mask pixels, for undo.
+        public Color32[] SnapshotTexels()
+        {
+            return (Color32[])texels.Clone();
+        }
+
+        // Puts back pixels taken with SnapshotTexels and marks the mask as changed.
+        public void RestoreTexels(Color32[] saved)
+        {
+            texels = (Color32[])saved.Clone();
+            mask.SetPixels32(texels);
+            mask.Apply(false);
+            Dirty = true;
+        }
+
         public byte[] EncodeMask()
         {
             return mask.EncodeToPNG();

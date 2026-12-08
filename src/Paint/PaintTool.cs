@@ -62,6 +62,12 @@ namespace VesselPainter.Paint
         private Vector2 strokeLastScreen;
         private readonly HashSet<PaintOverlay> strokeOverlays = new HashSet<PaintOverlay>();
 
+        // Undo: the mask of each overlay as it was before the current stroke or line, and the steps before it.
+        // Each snapshot is about 1 MB per renderer, so only the last MaxUndoSteps steps are kept.
+        private const int MaxUndoSteps = 10;
+        private readonly Dictionary<PaintOverlay, Color32[]> undoBefore = new Dictionary<PaintOverlay, Color32[]>();
+        private readonly List<Dictionary<PaintOverlay, Color32[]>> undoSteps = new List<Dictionary<PaintOverlay, Color32[]>>();
+
         // Line mode: start point of a line waiting for its end.
         private bool lineStartSet;
         private Vector3 lineStart;
@@ -87,6 +93,8 @@ namespace VesselPainter.Paint
 
         private void OnEditorLoad(ShipConstruct ship, CraftBrowserDialog.LoadType type)
         {
+            undoSteps.Clear();
+            undoBefore.Clear();
             RestoreFromCache();
         }
 
@@ -116,6 +124,11 @@ namespace VesselPainter.Paint
             if (Input.GetKeyDown(KeyCode.Escape))
             {
                 CancelLine();
+            }
+
+            if (paintMode && Input.GetKeyDown(KeyCode.Z) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)))
+            {
+                Undo();
             }
 
             if (!paintMode || IsOverUi())
@@ -299,6 +312,7 @@ namespace VesselPainter.Paint
                 PaintOverlay overlay = GetOrCreateOverlay(renderer);
                 if (overlay != null)
                 {
+                    RememberBeforePaint(overlay);
                     overlay.PaintPath(new[] { point }, layer, radius, Strength, true);
                     strokeOverlays.Add(overlay);
                 }
@@ -313,6 +327,7 @@ namespace VesselPainter.Paint
             if (strokeActive)
             {
                 SaveDirty();
+                CommitUndoStep();
             }
             strokeActive = false;
             foreach (PaintOverlay overlay in strokeOverlays)
@@ -323,6 +338,50 @@ namespace VesselPainter.Paint
                 }
             }
             strokeOverlays.Clear();
+        }
+
+        // Keeps the mask of an overlay from before the current stroke or line, the first time it is painted in it.
+        private void RememberBeforePaint(PaintOverlay overlay)
+        {
+            if (!undoBefore.ContainsKey(overlay))
+            {
+                undoBefore[overlay] = overlay.SnapshotTexels();
+            }
+        }
+
+        // Moves the pending snapshots of a finished stroke or line into the undo steps.
+        private void CommitUndoStep()
+        {
+            if (undoBefore.Count == 0)
+            {
+                return;
+            }
+
+            undoSteps.Add(new Dictionary<PaintOverlay, Color32[]>(undoBefore));
+            undoBefore.Clear();
+            if (undoSteps.Count > MaxUndoSteps)
+            {
+                undoSteps.RemoveAt(0);
+            }
+        }
+
+        private void Undo()
+        {
+            if (undoSteps.Count == 0)
+            {
+                return;
+            }
+
+            Dictionary<PaintOverlay, Color32[]> step = undoSteps[undoSteps.Count - 1];
+            undoSteps.RemoveAt(undoSteps.Count - 1);
+            foreach (KeyValuePair<PaintOverlay, Color32[]> pair in step)
+            {
+                if (pair.Key != null)
+                {
+                    pair.Key.RestoreTexels(pair.Value);
+                }
+            }
+            SaveDirty();
         }
 
         // Line mode: the first click sets the start, the second click paints the line.
@@ -344,6 +403,7 @@ namespace VesselPainter.Paint
 
             PaintScreenLine(EditorCamera.Instance.cam.WorldToScreenPoint(lineStart), Input.mousePosition, Strength, false);
             SaveDirty();
+            CommitUndoStep();
             CancelLine();
         }
 
@@ -387,6 +447,7 @@ namespace VesselPainter.Paint
                 PaintOverlay overlay = GetOrCreateOverlay(pair.Key);
                 if (overlay != null)
                 {
+                    RememberBeforePaint(overlay);
                     overlay.PaintPath(pair.Value.ToArray(), layer, radius, strength, stroke);
                     if (stroke)
                     {
