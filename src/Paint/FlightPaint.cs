@@ -10,8 +10,9 @@ namespace VesselPainter.Paint
     [KSPAddon(KSPAddon.Startup.EveryScene, false)]
     public class FlightPaint : MonoBehaviour
     {
-        // Set when a craft rolls out in the editor: each of its parts, keyed by the Part object, and the craft it came from.
-        // Part objects carry over into the vessel, so the key does not depend on the order of the vessel's parts.
+        // The craft in the editor, as of its last change: each part keyed by the Part object, and the craft's id.
+        // A launch uses the same Part objects, so the key does not depend on the order of the vessel's parts.
+        // GameEvents.OnVesselRollout is not fired in KSP 1.12, so the editor's ship-modified event is used instead.
         private static readonly Dictionary<Part, string> rolloutKeys = new Dictionary<Part, string>();
         private static uint rolloutCraftId;
 
@@ -27,19 +28,24 @@ namespace VesselPainter.Paint
         private void Start()
         {
             PaintCache.TryLoadPalette(palette);
-            GameEvents.OnVesselRollout.Add(OnRollout);
+            GameEvents.onEditorShipModified.Add(OnEditorShipModified);
             GameEvents.onVesselLoaded.Add(OnVesselLoaded);
         }
 
         private void OnDestroy()
         {
-            GameEvents.OnVesselRollout.Remove(OnRollout);
+            GameEvents.onEditorShipModified.Remove(OnEditorShipModified);
             GameEvents.onVesselLoaded.Remove(OnVesselLoaded);
         }
 
         // Not static: GameEvents.Add needs an instance method, a static one throws a NullReferenceException.
-        private void OnRollout(ShipConstruct ship)
+        private void OnEditorShipModified(ShipConstruct ship)
         {
+            if (!HighLogic.LoadedSceneIsEditor || ship == null)
+            {
+                return;
+            }
+
             rolloutKeys.Clear();
             rolloutCraftId = ship.persistentId;
             List<Part> parts = ship.Parts;
@@ -59,6 +65,7 @@ namespace VesselPainter.Paint
                 return;
             }
 
+            Log.UserInfo("flight: vessel " + vessel.vesselName + " " + vessel.persistentId + " loaded");
             CopyLaunchPaint(vessel);
             RestoreVessel(vessel);
         }
@@ -111,7 +118,7 @@ namespace VesselPainter.Paint
             }
 
             rolloutKeys.Clear();
-            Log.UserInfo("flight: copied " + copied + " paint masks for a launch");
+            Log.UserInfo("flight: copied " + copied + " paint masks for a launch of craft " + vessel.persistentId);
         }
 
         // Puts the flight paint back on every renderer of the vessel that has a flight mask.
