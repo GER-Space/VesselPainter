@@ -34,7 +34,8 @@ namespace VesselPainter.Paint
         // While paint mode is on, KSP's own part picking and gizmo tools are locked, so clicks on the vessel
         // paint or start a line instead of picking up the part.
         private const string PaintLockId = "VesselPainter.paintMode";
-        private const ControlTypes PaintLocks = ControlTypes.EDITOR_PAD_PICK_PLACE | ControlTypes.EDITOR_GIZMO_TOOLS;
+        // KSP's undo and redo (Ctrl+Z, Ctrl+Y) rebuild the craft and would remove the paint, so they are locked too.
+        private const ControlTypes PaintLocks = ControlTypes.EDITOR_PAD_PICK_PLACE | ControlTypes.EDITOR_GIZMO_TOOLS | ControlTypes.EDITOR_UNDO_REDO;
 
         private readonly Color[] palette =
         {
