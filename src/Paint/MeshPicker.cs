@@ -32,7 +32,15 @@ namespace VesselPainter.Paint
         // The triangles are moved to world space first, so the ray and the mesh are compared in the same space.
         public static bool TryPick(Ray worldRay, MeshRenderer renderer, out Vector3 worldPoint, out float distance)
         {
+            Vector3 worldNormal;
+            return TryPick(worldRay, renderer, out worldPoint, out distance, out worldNormal);
+        }
+
+        // Also gives the normal of the triangle that was hit, in world space, facing the ray's origin.
+        public static bool TryPick(Ray worldRay, MeshRenderer renderer, out Vector3 worldPoint, out float distance, out Vector3 worldNormal)
+        {
             worldPoint = Vector3.zero;
+            worldNormal = Vector3.zero;
             distance = float.MaxValue;
 
             var filter = renderer.GetComponent<MeshFilter>();
@@ -70,6 +78,12 @@ namespace VesselPainter.Paint
                 {
                     distance = t;
                     worldPoint = worldRay.origin + worldRay.direction * t;
+                    Vector3 a = worldVertices[data.Triangles[i]];
+                    worldNormal = Vector3.Cross(worldVertices[data.Triangles[i + 1]] - a, worldVertices[data.Triangles[i + 2]] - a).normalized;
+                    if (Vector3.Dot(worldNormal, worldRay.direction) > 0f)
+                    {
+                        worldNormal = -worldNormal;
+                    }
                     hit = true;
                 }
             }

@@ -153,7 +153,8 @@ namespace VesselPainter.Paint
         // Mirror mode: everything painted, erased or cleared on a part also happens on its symmetry counterparts.
         public bool MirrorMode { get; set; }
 
-        // Brush shape and, for square and diamond, its angle on the screen in degrees. Shared by brush, line and eraser.
+        // Brush shape and, for the shapes other than round, its angle on the surface in degrees (around the surface normal,
+        // from the camera's right). Shared by brush, line and eraser.
         public PaintOverlay.BrushShape Shape { get; set; }
 
         private float angle;
@@ -164,36 +165,70 @@ namespace VesselPainter.Paint
             set { angle = Mathf.Repeat(value, 180f); }
         }
 
-        // The brush axes in world space: the camera's right and up, turned by the angle. Square and diamond are measured
-        // along them, so they look square on screen.
-        private void BrushAxes(out Vector3 right, out Vector3 up)
+        // The brush's frame on the surface at one point: two axes lying in the surface's plane. 'direction' (world space,
+        // may be zero) is where the brush's sideways axis should point, such as along a line; without it, the camera's
+        // right laid onto the surface. Up is at right angles to it in the surface's plane (the camera's up for an unturned
+        // brush on a surface facing the camera). Angle turns both around the normal.
+        private void SurfaceFrame(Vector3 normal, Vector3 direction, out Vector3 right, out Vector3 up)
         {
             right = Vector3.zero;
             up = Vector3.zero;
-            if (Shape == PaintOverlay.BrushShape.Round || EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
+            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
             {
                 return;
             }
 
             Transform view = EditorCamera.Instance.cam.transform;
-            Quaternion turn = Quaternion.AngleAxis(lineAngle - angle, view.forward);
-            right = turn * view.right;
-            up = turn * view.up;
+            if (normal.sqrMagnitude < 1e-8f)
+            {
+                normal = -view.forward;
+            }
+            normal.Normalize();
+
+            Vector3 along = direction - normal * Vector3.Dot(direction, normal);
+            if (along.sqrMagnitude < 1e-10f)
+            {
+                along = view.right - normal * Vector3.Dot(view.right, normal);
+            }
+            if (along.sqrMagnitude < 1e-10f)
+            {
+                along = view.up - normal * Vector3.Dot(view.up, normal);
+            }
+
+            right = along.normalized;
+            up = Vector3.Cross(right, normal);
+            Quaternion turn = Quaternion.AngleAxis(angle, normal);
+            right = turn * right;
+            up = turn * up;
         }
 
-        // While a line is painted or previewed: the line's direction on the screen, in degrees counter-clockwise from the
-        // right. The brush turns with it, so its sideways axis runs along the line; Angle is added on top.
-        private float lineAngle;
-
-        private static float ScreenAngle(Vector2 from, Vector2 to)
+        // The brush frame of every point (see SurfaceFrame), or null for the round brush, which needs none. Along a line,
+        // each point's sideways axis follows the line on the surface (from its neighbours), so the brush turns with it
+        // around curved parts; otherwise it follows the camera's right.
+        private void Frames(Vector3[] points, Vector3[] normals, bool alongLine, out Vector3[] rights, out Vector3[] ups)
         {
-            Vector2 direction = to - from;
-            return direction.sqrMagnitude > 1e-4f ? Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg : 0f;
+            rights = null;
+            ups = null;
+            if (Shape == PaintOverlay.BrushShape.Round)
+            {
+                return;
+            }
+
+            rights = new Vector3[points.Length];
+            ups = new Vector3[points.Length];
+            for (int i = 0; i < points.Length; i++)
+            {
+                Vector3 direction = alongLine && points.Length > 1
+                    ? points[Mathf.Min(i + 1, points.Length - 1)] - points[Mathf.Max(i - 1, 0)]
+                    : Vector3.zero;
+                SurfaceFrame(normals[i], direction, out rights[i], out ups[i]);
+            }
         }
 
         // Where the brush outline is drawn: the point on the craft under the mouse, while a brush tool is active.
         private bool previewValid;
         private Vector3 previewCenter;
+        private Vector3 previewNormal;
 
         // The part of the brush radius painted at full strength; the rest fades to the edge. Shared by brush and eraser.
         public float Hardness
@@ -655,7 +690,7 @@ namespace VesselPainter.Paint
             }
 
             MeshRenderer renderer;
-            previewValid = TryPickAtScreen(Input.mousePosition, out renderer, out previewCenter);
+            previewValid = TryPickAtScreen(Input.mousePosition, out renderer, out previewCenter, out previewNormal);
         }
 
         // A rectangle around (centre, 0) with half sizes in units of the brush radius.
@@ -691,10 +726,8 @@ namespace VesselPainter.Paint
 
             Camera cam = EditorCamera.Instance.cam;
             Vector3 right, up;
-            // With a line pending, the outline shows the brush turned along the line to the mouse.
-            lineAngle = lineStartSet ? ScreenAngle(cam.WorldToScreenPoint(lineStart), Input.mousePosition) : 0f;
-            BrushAxes(out right, out up);
-            lineAngle = 0f;
+            // The outline lies on the surface; with a line pending, it shows the brush turned along the line to the mouse.
+            SurfaceFrame(previewNormal, lineStartSet ? previewCenter - lineStart : Vector3.zero, out right, out up);
             if (right == Vector3.zero)
             {
                 right = cam.transform.right;
@@ -1216,12 +1249,13 @@ namespace VesselPainter.Paint
             {
                 MeshRenderer renderer;
                 Vector3 point;
-                if (!TryPickAtScreen(mouse, out renderer, out point))
+                Vector3 normal;
+                if (!TryPickAtScreen(mouse, out renderer, out point, out normal))
                 {
                     return;
                 }
 
-                PaintOnRenderer(renderer, new[] { point }, Strength, true);
+                PaintOnRenderer(renderer, new[] { point }, new[] { normal }, Strength, true);
             }
 
             strokeActive = true;
@@ -1314,21 +1348,8 @@ namespace VesselPainter.Paint
         }
 
         // Paints along the screen between two points, so the line follows the surfaces it passes over, across parts.
+        // A line (stroke false) turns the brush to follow it on the surface; a drag stroke keeps the brush as set.
         private void PaintScreenLine(Vector2 from, Vector2 to, float strength, bool stroke)
-        {
-            // A line turns the brush to follow it; a drag stroke keeps the brush as set.
-            lineAngle = stroke ? 0f : ScreenAngle(from, to);
-            try
-            {
-                PaintScreenLineSamples(from, to, strength, stroke);
-            }
-            finally
-            {
-                lineAngle = 0f;
-            }
-        }
-
-        private void PaintScreenLineSamples(Vector2 from, Vector2 to, float strength, bool stroke)
         {
             float length = Vector2.Distance(from, to);
             int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSpacingPixels(from)), 1, MaxLineSamples);
@@ -1344,11 +1365,13 @@ namespace VesselPainter.Paint
             }
 
             var hitsByRenderer = new Dictionary<MeshRenderer, List<Vector3>>();
+            var normalsByRenderer = new Dictionary<MeshRenderer, List<Vector3>>();
             for (int i = 0; i <= steps; i++)
             {
                 MeshRenderer renderer;
                 Vector3 point;
-                if (!TryPickAtScreen(Vector2.Lerp(from, to, (float)i / steps), out renderer, out point, fallback))
+                Vector3 normal;
+                if (!TryPickAtScreen(Vector2.Lerp(from, to, (float)i / steps), out renderer, out point, out normal, fallback))
                 {
                     continue;
                 }
@@ -1358,13 +1381,18 @@ namespace VesselPainter.Paint
                 {
                     points = new List<Vector3>();
                     hitsByRenderer[renderer] = points;
+                    normalsByRenderer[renderer] = new List<Vector3>();
                 }
                 points.Add(point);
+                normalsByRenderer[renderer].Add(normal);
             }
 
             foreach (KeyValuePair<MeshRenderer, List<Vector3>> pair in hitsByRenderer)
             {
-                PaintOnRenderer(pair.Key, FillIn(pair.Value), strength, stroke);
+                Vector3[] points;
+                Vector3[] normals;
+                FillIn(pair.Value, normalsByRenderer[pair.Key], out points, out normals);
+                PaintOnRenderer(pair.Key, points, normals, strength, stroke);
             }
         }
 
@@ -1395,11 +1423,13 @@ namespace VesselPainter.Paint
 
         // Adds points between neighbouring brush points that are more than one step apart, so the stamps overlap. Points
         // further apart than LineMaxGap radii (the line left this mesh in between) are not joined.
-        private Vector3[] FillIn(List<Vector3> points)
+        // The surface normals are filled in the same way, blended between their neighbours.
+        private void FillIn(List<Vector3> points, List<Vector3> normals, out Vector3[] filledPoints, out Vector3[] filledNormals)
         {
             float step = Mathf.Max(radius * StepFraction, 1e-4f);
             float maxGap = radius * LineMaxGap;
             var filled = new List<Vector3>(points.Count);
+            var filledN = new List<Vector3>(points.Count);
             for (int i = 0; i < points.Count; i++)
             {
                 if (i > 0)
@@ -1410,20 +1440,29 @@ namespace VesselPainter.Paint
                         int extra = Mathf.Min(Mathf.CeilToInt(gap / step) - 1, MaxLineSamples);
                         for (int k = 1; k <= extra; k++)
                         {
-                            filled.Add(Vector3.Lerp(points[i - 1], points[i], (float)k / (extra + 1)));
+                            float t = (float)k / (extra + 1);
+                            filled.Add(Vector3.Lerp(points[i - 1], points[i], t));
+                            filledN.Add(Vector3.Slerp(normals[i - 1], normals[i], t));
                         }
                     }
                 }
                 filled.Add(points[i]);
+                filledN.Add(normals[i]);
             }
-            return filled.ToArray();
+            filledPoints = filled.ToArray();
+            filledNormals = filledN.ToArray();
         }
 
         // Paints world points on one renderer, and with mirror mode on, the matching points on the same renderer of each
         // symmetry counterpart of its part.
-        private void PaintOnRenderer(MeshRenderer renderer, Vector3[] worldPoints, float paintStrength, bool stroke)
+        // normals: the surface normal at each point. The brush frames are worked out here, on the side the stroke was made
+        // on, and carried over to the copies with the same maps as the points, so mirrored copies get mirrored shapes.
+        private void PaintOnRenderer(MeshRenderer renderer, Vector3[] worldPoints, Vector3[] normals, float paintStrength, bool stroke)
         {
-            PaintOne(renderer, worldPoints, paintStrength, stroke, Matrix4x4.identity);
+            Vector3[] rights;
+            Vector3[] ups;
+            Frames(worldPoints, normals, !stroke, out rights, out ups);
+            PaintOne(renderer, worldPoints, rights, ups, paintStrength, stroke, Matrix4x4.identity);
             if (!MirrorMode)
             {
                 return;
@@ -1436,7 +1475,7 @@ namespace VesselPainter.Paint
             }
             if (part.symmetryCounterparts == null || part.symmetryCounterparts.Count == 0)
             {
-                PaintSymmetricWithinPart(part, worldPoints, paintStrength, stroke);
+                PaintSymmetricWithinPart(part, worldPoints, rights, ups, paintStrength, stroke);
                 return;
             }
 
@@ -1450,18 +1489,20 @@ namespace VesselPainter.Paint
                 }
 
                 Matrix4x4 map = CounterpartMap(part, counterpart);
-                PaintOne(match, Apply(map, worldPoints), paintStrength, stroke, map.inverse);
+                PaintOne(match, Apply(map, worldPoints), ApplyVectors(map, rights), ApplyVectors(map, ups), paintStrength, stroke, map.inverse);
             }
         }
 
         // Mirror mode on a part without symmetry counterparts: the part is painted symmetrically onto itself, following the
         // editor's symmetry setting (the same one used to place parts), see SymmetricMaps. A copy of the stroke can land on
         // another mesh of the part (some models split left and right), so every mesh of the part that it reaches is painted.
-        private void PaintSymmetricWithinPart(Part part, Vector3[] worldPoints, float paintStrength, bool stroke)
+        private void PaintSymmetricWithinPart(Part part, Vector3[] worldPoints, Vector3[] rights, Vector3[] ups, float paintStrength, bool stroke)
         {
             foreach (Matrix4x4 map in SymmetricMaps(part))
             {
                 Vector3[] copies = Apply(map, worldPoints);
+                Vector3[] copyRights = ApplyVectors(map, rights);
+                Vector3[] copyUps = ApplyVectors(map, ups);
                 Matrix4x4 back = map.inverse;
                 foreach (MeshRenderer candidate in part.GetComponentsInChildren<MeshRenderer>())
                 {
@@ -1474,17 +1515,17 @@ namespace VesselPainter.Paint
 
                     Bounds reach = candidate.bounds;
                     reach.Expand(radius * 2f);
-                    var near = new List<Vector3>();
-                    foreach (Vector3 copy in copies)
+                    var near = new List<int>();
+                    for (int i = 0; i < copies.Length; i++)
                     {
-                        if (reach.Contains(copy))
+                        if (reach.Contains(copies[i]))
                         {
-                            near.Add(copy);
+                            near.Add(i);
                         }
                     }
                     if (near.Count > 0)
                     {
-                        PaintOne(candidate, near.ToArray(), paintStrength, stroke, back);
+                        PaintOne(candidate, Pick(copies, near), Pick(copyRights, near), Pick(copyUps, near), paintStrength, stroke, back);
                     }
                 }
             }
@@ -1559,6 +1600,38 @@ namespace VesselPainter.Paint
             return Matrix4x4.Translate(point) * m * Matrix4x4.Translate(-point);
         }
 
+        // Directions (brush axes) carried over by a map; null stays null.
+        private static Vector3[] ApplyVectors(Matrix4x4 map, Vector3[] vectors)
+        {
+            if (vectors == null)
+            {
+                return null;
+            }
+
+            var mapped = new Vector3[vectors.Length];
+            for (int i = 0; i < vectors.Length; i++)
+            {
+                mapped[i] = map.MultiplyVector(vectors[i]);
+            }
+            return mapped;
+        }
+
+        // The entries at the given indices; null stays null.
+        private static Vector3[] Pick(Vector3[] values, List<int> indices)
+        {
+            if (values == null)
+            {
+                return null;
+            }
+
+            var picked = new Vector3[indices.Count];
+            for (int i = 0; i < indices.Count; i++)
+            {
+                picked[i] = values[indices[i]];
+            }
+            return picked;
+        }
+
         private static Vector3[] Apply(Matrix4x4 map, Vector3[] points)
         {
             var mapped = new Vector3[points.Length];
@@ -1569,9 +1642,10 @@ namespace VesselPainter.Paint
             return mapped;
         }
 
-        // back: from this renderer's points to the side the stroke was made on, where the selection is tested. The brush
-        // axes are carried over to this side the other way, so a mirrored copy gets a mirrored brush.
-        private void PaintOne(MeshRenderer renderer, Vector3[] worldPoints, float paintStrength, bool stroke, Matrix4x4 back)
+        // rights, ups: the brush axes of each point on this side (null for the round brush). back: from this renderer's
+        // points to the side the stroke was made on, where the selection is tested.
+        private void PaintOne(MeshRenderer renderer, Vector3[] worldPoints, Vector3[] rights, Vector3[] ups, float paintStrength,
+            bool stroke, Matrix4x4 back)
         {
             PaintOverlay overlay = GetOrCreateOverlay(renderer);
             if (overlay == null)
@@ -1579,17 +1653,8 @@ namespace VesselPainter.Paint
                 return;
             }
 
-            Vector3 right, up;
-            BrushAxes(out right, out up);
-            if (right != Vector3.zero && back != Matrix4x4.identity)
-            {
-                Matrix4x4 forward = back.inverse;
-                right = forward.MultiplyVector(right);
-                up = forward.MultiplyVector(up);
-            }
-
             RememberBeforePaint(overlay);
-            overlay.PaintPath(worldPoints, PaintChannel, radius, paintStrength, stroke, hardness, selection, back, Shape, right, up);
+            overlay.PaintPath(worldPoints, PaintChannel, radius, paintStrength, stroke, hardness, selection, back, Shape, rights, ups);
             if (stroke)
             {
                 strokeOverlays.Add(overlay);
@@ -1618,8 +1683,17 @@ namespace VesselPainter.Paint
         // Finds the visible part mesh under a screen point and the world point where the ray hits it.
         private bool TryPickAtScreen(Vector2 screenPoint, out MeshRenderer bestRenderer, out Vector3 bestPoint, Part fallbackPart = null)
         {
+            Vector3 normal;
+            return TryPickAtScreen(screenPoint, out bestRenderer, out bestPoint, out normal, fallbackPart);
+        }
+
+        // Also gives the surface normal at the point, in world space, facing the camera.
+        private bool TryPickAtScreen(Vector2 screenPoint, out MeshRenderer bestRenderer, out Vector3 bestPoint, out Vector3 bestNormal,
+            Part fallbackPart = null)
+        {
             bestRenderer = null;
             bestPoint = Vector3.zero;
+            bestNormal = Vector3.zero;
 
             if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
             {
@@ -1665,10 +1739,12 @@ namespace VesselPainter.Paint
 
                 Vector3 point;
                 float distance;
-                if (MeshPicker.TryPick(ray, candidate, out point, out distance) && distance < bestDistance)
+                Vector3 normal;
+                if (MeshPicker.TryPick(ray, candidate, out point, out distance, out normal) && distance < bestDistance)
                 {
                     bestDistance = distance;
                     bestPoint = point;
+                    bestNormal = normal;
                     bestRenderer = candidate;
                 }
             }

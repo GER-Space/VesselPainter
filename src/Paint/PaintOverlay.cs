@@ -13,8 +13,8 @@ namespace VesselPainter.Paint
         // Channel for the eraser: takes all four weights back to zero.
         public const int EraseChannel = 4;
 
-        // Brush shapes. Square and diamond are measured along two axes on the screen (given in world space), so they look
-        // square on screen; round is measured in 3D, as before.
+        // Brush shapes. Round is measured in 3D. The others lie on the surface: each brush point has its own frame, two
+        // axes in the surface's plane (given in world space) and the surface normal, so the shape follows the part.
         public enum BrushShape { Round, Square, Diamond, Star, Line, Dots }
 
         // Line: an upright bar through the brush (from -1 to 1 along its up axis) whose thickness is one fifth of its length.
@@ -27,15 +27,16 @@ namespace VesselPainter.Paint
         // A regular five-pointed star: the inner corners lie at this fraction of the outer radius.
         public const float StarInnerRadius = 0.381966f;
 
-        // The brush in the mesh's own space: shape, radius and, for square and diamond, its axes.
+        // The brush in the mesh's own space: shape and radius, and for the shapes other than round, the axes of each brush
+        // point (in the surface's plane, and the normal as Depth).
         private struct Brush
         {
             public BrushShape Shape;
             public float Radius;
             public float RadiusSquared;
-            public Vector3 Right;
-            public Vector3 Up;
-            public Vector3 Depth;
+            public Vector3[] Right;
+            public Vector3[] Up;
+            public Vector3[] Depth;
         }
 
         // Mask resolution in texels, square. Detail is set by this, not by the vertex count of the part.
@@ -332,10 +333,11 @@ namespace VesselPainter.Paint
         // selection: when set, only texels inside it are painted. selectionMap takes a world point of this mesh to where the
         // selection is tested: identity, or for a mirror-mode copy the way back to the side the stroke was made on, so the
         // copy uses the mirrored selection.
-        // shape, worldRight, worldUp: the brush shape and, for square and diamond, its axes in world space.
+        // shape, worldRights, worldUps: the brush shape and, for the shapes other than round, the two axes of each brush
+        // point in world space, lying in the surface's plane (one entry per point).
         public void PaintPath(Vector3[] worldPoints, int channel, float worldRadius, float strength, bool stroke = false, float hardness = 0.8f,
             PaintSelection selection = null, Matrix4x4? selectionMap = null,
-            BrushShape shape = BrushShape.Round, Vector3 worldRight = default(Vector3), Vector3 worldUp = default(Vector3))
+            BrushShape shape = BrushShape.Round, Vector3[] worldRights = null, Vector3[] worldUps = null)
         {
             if (channel < 0 || channel > EraseChannel || strength <= 0f || worldRadius <= 0f || worldPoints.Length == 0)
             {
@@ -357,11 +359,18 @@ namespace VesselPainter.Paint
             float radius = worldRadius / MaxScale(transform);
             var brush = new Brush { Shape = shape, Radius = radius, RadiusSquared = radius * radius };
             float reach = radius;
-            if (shape != BrushShape.Round && worldRight != Vector3.zero && worldUp != Vector3.zero)
+            if (shape != BrushShape.Round && worldRights != null && worldUps != null
+                && worldRights.Length == worldPoints.Length && worldUps.Length == worldPoints.Length)
             {
-                brush.Right = transform.InverseTransformDirection(worldRight).normalized;
-                brush.Up = transform.InverseTransformDirection(worldUp).normalized;
-                brush.Depth = Vector3.Cross(brush.Right, brush.Up).normalized;
+                brush.Right = new Vector3[worldPoints.Length];
+                brush.Up = new Vector3[worldPoints.Length];
+                brush.Depth = new Vector3[worldPoints.Length];
+                for (int i = 0; i < worldPoints.Length; i++)
+                {
+                    brush.Right[i] = transform.InverseTransformDirection(worldRights[i]).normalized;
+                    brush.Up[i] = transform.InverseTransformDirection(worldUps[i]).normalized;
+                    brush.Depth[i] = Vector3.Cross(brush.Right[i], brush.Up[i]).normalized;
+                }
                 reach = radius * 1.4143f; // the corners of a square reach this far
             }
             else
@@ -385,7 +394,7 @@ namespace VesselPainter.Paint
             Vector3 reachVector = new Vector3(reach, reach, reach);
             pointsMin -= reachVector;
             pointsMax += reachVector;
-            var near = new Vector3[centers.Length];
+            var near = new int[centers.Length];
 
             for (int t = 0; t < triangles.Length; t += 3)
             {
@@ -412,7 +421,7 @@ namespace VesselPainter.Paint
 
                 // With a selection, the triangle's normal tells whether it faces the selection's camera.
                 Vector3 normal = selection != null ? toSelection.MultiplyVector(Vector3.Cross(b - a, c - a)) : Vector3.zero;
-                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], near, nearCount, brush, strength, target, stroke, hardness,
+                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, near, nearCount, brush, strength, target, stroke, hardness,
                     selection, toSelection, normal))
                 {
                     changed = true;
@@ -923,7 +932,7 @@ namespace VesselPainter.Paint
 
         // Paints the texels of one triangle that lie inside its UV area and inside the brush.
         private bool PaintTriangle(Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc,
-            Vector3[] centers, int centerCount, Brush brush, float strength, Color target, bool stroke, float hardness,
+            Vector3[] centers, int[] near, int nearCount, Brush brush, float strength, Color target, bool stroke, float hardness,
             PaintSelection selection, Matrix4x4 toSelection, Vector3 selectionNormal)
         {
             float denom = (ub.x - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (ub.y - ua.y);
@@ -965,9 +974,10 @@ namespace VesselPainter.Paint
 
                     // Distance to the nearest brush point, as a fraction of the brush radius, squared.
                     float nearest = float.MaxValue;
-                    for (int i = 0; i < centerCount; i++)
+                    for (int k = 0; k < nearCount; k++)
                     {
-                        float d = BrushDistanceSquared(position - centers[i], brush);
+                        int i = near[k];
+                        float d = BrushDistanceSquared(position - centers[i], brush, i);
                         if (d < nearest)
                         {
                             nearest = d;
@@ -1010,24 +1020,24 @@ namespace VesselPainter.Paint
             return changed;
         }
 
-        // Distance from a brush point (offset in the mesh's own space) as a fraction of the radius, squared; 1 or more is
-        // outside. Square and diamond are measured along the brush axes and reach no deeper than the radius, so they do
-        // not paint through to the far side of thin parts.
-        private static float BrushDistanceSquared(Vector3 offset, Brush brush)
+        // Distance from brush point 'index' (offset in the mesh's own space) as a fraction of the radius, squared; 1 or more
+        // is outside. The shapes other than round are measured along that point's axes in the surface's plane and reach
+        // no further than the radius along its normal, so they do not paint through to the far side of thin parts.
+        private static float BrushDistanceSquared(Vector3 offset, Brush brush, int index)
         {
             if (brush.Shape == BrushShape.Round)
             {
                 return offset.sqrMagnitude / brush.RadiusSquared;
             }
 
-            float depth = Mathf.Abs(Vector3.Dot(offset, brush.Depth)) / brush.Radius;
+            float depth = Mathf.Abs(Vector3.Dot(offset, brush.Depth[index])) / brush.Radius;
             if (depth >= 1f)
             {
                 return float.MaxValue;
             }
 
-            float u = Vector3.Dot(offset, brush.Right) / brush.Radius;
-            float v = Vector3.Dot(offset, brush.Up) / brush.Radius;
+            float u = Vector3.Dot(offset, brush.Right[index]) / brush.Radius;
+            float v = Vector3.Dot(offset, brush.Up[index]) / brush.Radius;
             float distance;
             switch (brush.Shape)
             {
@@ -1122,19 +1132,20 @@ namespace VesselPainter.Paint
         }
 
         // Smallest squared distance from any of the points to the box around the triangle.
-        // Copies the points within reach (squared distance) of a box into 'near' and returns how many there are.
-        private static int PointsNearBox(Vector3[] points, Vector3 min, Vector3 max, float reachSquared, Vector3[] near)
+        // Writes the indices of the points within reach (squared distance) of a box into 'near' and returns how many.
+        private static int PointsNearBox(Vector3[] points, Vector3 min, Vector3 max, float reachSquared, int[] near)
         {
             int count = 0;
-            foreach (Vector3 point in points)
+            for (int i = 0; i < points.Length; i++)
             {
+                Vector3 point = points[i];
                 Vector3 nearest = new Vector3(
                     Mathf.Clamp(point.x, min.x, max.x),
                     Mathf.Clamp(point.y, min.y, max.y),
                     Mathf.Clamp(point.z, min.z, max.z));
                 if ((nearest - point).sqrMagnitude < reachSquared)
                 {
-                    near[count++] = point;
+                    near[count++] = i;
                 }
             }
             return count;
