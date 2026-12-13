@@ -22,6 +22,21 @@ namespace VesselPainter.Paint
         // the other. On a line, whose direction is the brush's sideways axis, they stand across the line: the line shape
         // paints a wide stripe and the dots three parallel stripes.
         public const float BarHalfThickness = 0.2f;
+
+        // Surface projection: view rays flatter than this to a surface (cosine of the angle to its normal) are treated as
+        // this flat, so a surface seen almost edge-on stretches the brush at most about four times.
+        private const float MinProjectionCosine = 0.25f;
+
+        // Surface projection fades the paint out where the surface turns away from the camera: full up to 70 degrees between
+        // its normal and the view, nothing from 85 degrees (cosines of those angles).
+        private const float FadeStartCosine = 0.3420f;
+        private const float FadeEndCosine = 0.0872f;
+
+        private static float SmoothStep(float from, float to, float x)
+        {
+            float t = Mathf.Clamp01((x - from) / (to - from));
+            return t * t * (3f - 2f * t);
+        }
         public static readonly float[] DotCentres = { -0.8f, 0f, 0.8f };
 
         // A regular five-pointed star: the inner corners lie at this fraction of the outer radius.
@@ -37,6 +52,9 @@ namespace VesselPainter.Paint
             public Vector3[] Right;
             public Vector3[] Up;
             public Vector3[] Depth;
+            // Surface projection (see PaintPath): Depth holds each point's surface normal and View the view direction.
+            public bool Projected;
+            public Vector3 View;
         }
 
         // Mask resolution in texels, square. Detail is set by this, not by the vertex count of the part.
@@ -82,6 +100,8 @@ namespace VesselPainter.Paint
             public int[] Triangles;
             public Vector3[] Vertices;
             public Vector2[] Uv1;
+            // Vertex normals in the mesh's own space, or null when the mesh has none (surface projection uses them).
+            public Vector3[] Normals;
 
             // Set when the layout split vertices shared by islands that were moved apart (see UvLayout.Result): the
             // original vertex of every vertex of the overlay mesh, and the number of triangle indices of each submesh,
@@ -131,10 +151,16 @@ namespace VesselPainter.Paint
             int[] triangles = AllTriangles(sourceMesh);
             UvLayout.Result result = UvLayout.Build(uv0, triangles);
             Vector3[] vertices = sourceMesh.vertices;
+            Vector3[] normals = sourceMesh.normals;
+            if (normals.Length != vertices.Length)
+            {
+                normals = null;
+            }
             layout = new MeshLayout
             {
                 Triangles = result.Triangles ?? triangles,
                 Vertices = result.VertexSource != null ? Gather(vertices, result.VertexSource) : vertices,
+                Normals = normals != null && result.VertexSource != null ? Gather(normals, result.VertexSource) : normals,
                 Uv1 = result.Uv,
                 VertexSource = result.VertexSource
             };
@@ -409,10 +435,16 @@ namespace VesselPainter.Paint
         // selection is tested: identity, or for a mirror-mode copy the way back to the side the stroke was made on, so the
         // copy uses the mirrored selection.
         // shape, worldRights, worldUps: the brush shape and, for the shapes other than round, the two axes of each brush
-        // point in world space, lying in the surface's plane (one entry per point).
+        // point in world space (one entry per point).
+        // Surface projection (worldNormals and viewDirection set): each point's axes lie in the plane of its surface
+        // (normal worldNormals[i]). A texel is measured where the view ray through it meets that plane, so the brush keeps
+        // its true shape on the surface it was aimed at and continues across neighbouring parts as seen from the camera;
+        // its depth is measured along the view ray. Every shape, round too, is measured this way, and only triangles that
+        // face the camera are painted. Without them, the axes are used as given (screen axes) and round is a 3D distance.
         public void PaintPath(Vector3[] worldPoints, int channel, float worldRadius, float strength, bool stroke = false, float hardness = 0.8f,
             PaintSelection selection = null, Matrix4x4? selectionMap = null,
-            BrushShape shape = BrushShape.Round, Vector3[] worldRights = null, Vector3[] worldUps = null)
+            BrushShape shape = BrushShape.Round, Vector3[] worldRights = null, Vector3[] worldUps = null,
+            Vector3[] worldNormals = null, Vector3 viewDirection = default(Vector3))
         {
             if (channel < 0 || channel > EraseChannel || strength <= 0f || worldRadius <= 0f || worldPoints.Length == 0)
             {
@@ -434,7 +466,30 @@ namespace VesselPainter.Paint
             float radius = worldRadius / MaxScale(transform);
             var brush = new Brush { Shape = shape, Radius = radius, RadiusSquared = radius * radius };
             float reach = radius;
-            if (shape != BrushShape.Round && worldRights != null && worldUps != null
+            bool projected = worldNormals != null && worldNormals.Length == worldPoints.Length && viewDirection != Vector3.zero
+                && worldRights != null && worldUps != null && worldRights.Length == worldPoints.Length && worldUps.Length == worldPoints.Length;
+            // Mirrored transforms flip the winding, so the facing test turns round with them.
+            Vector3 lossy = transform.lossyScale;
+            float handedness = lossy.x * lossy.y * lossy.z < 0f ? -1f : 1f;
+            Vector3 viewLocal = Vector3.zero;
+            if (projected)
+            {
+                brush.Projected = true;
+                brush.Right = new Vector3[worldPoints.Length];
+                brush.Up = new Vector3[worldPoints.Length];
+                brush.Depth = new Vector3[worldPoints.Length];
+                Matrix4x4 normalToLocal = transform.localToWorldMatrix.transpose;
+                for (int i = 0; i < worldPoints.Length; i++)
+                {
+                    brush.Right[i] = transform.InverseTransformDirection(worldRights[i]).normalized;
+                    brush.Up[i] = transform.InverseTransformDirection(worldUps[i]).normalized;
+                    brush.Depth[i] = normalToLocal.MultiplyVector(worldNormals[i]).normalized;
+                }
+                viewLocal = transform.InverseTransformVector(viewDirection).normalized;
+                brush.View = viewLocal;
+                reach = radius * 2f; // the projection stretches the footprint on surfaces at an angle
+            }
+            else if (shape != BrushShape.Round && worldRights != null && worldUps != null
                 && worldRights.Length == worldPoints.Length && worldUps.Length == worldPoints.Length)
             {
                 brush.Right = new Vector3[worldPoints.Length];
@@ -453,6 +508,7 @@ namespace VesselPainter.Paint
                 brush.Shape = BrushShape.Round;
             }
             float radiusSquared = reach * reach;
+            float facing = handedness;
             Color target = UnitColor(channel);
             bool changed = false;
             Matrix4x4 toSelection = SelectionMatrix(selectionMap);
@@ -494,10 +550,34 @@ namespace VesselPainter.Paint
                     continue;
                 }
 
+                // Surface projection paints only triangles that face the camera, so paint does not go through to the back.
+                Vector3 faceNormal = Vector3.Cross(b - a, c - a);
+                if (projected && facing * Vector3.Dot(faceNormal, viewLocal) >= 0f)
+                {
+                    continue;
+                }
+
+                // Surface projection also needs the smooth surface normal at each texel (vertex normals, or the face's).
+                Vector3 na = Vector3.zero, nb = Vector3.zero, nc = Vector3.zero;
+                if (projected)
+                {
+                    Vector3[] meshNormals = layout.Normals;
+                    if (meshNormals != null)
+                    {
+                        na = meshNormals[i0];
+                        nb = meshNormals[i1];
+                        nc = meshNormals[i2];
+                    }
+                    else
+                    {
+                        na = nb = nc = faceNormal.normalized * facing;
+                    }
+                }
+
                 // With a selection, the triangle's normal tells whether it faces the selection's camera.
                 Vector3 normal = selection != null ? toSelection.MultiplyVector(Vector3.Cross(b - a, c - a)) : Vector3.zero;
-                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, near, nearCount, reach, brush, strength, target, stroke, hardness,
-                    selection, toSelection, normal))
+                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], na, nb, nc, centers, near, nearCount, reach, brush, strength, target, stroke,
+                    hardness, selection, toSelection, normal))
                 {
                     changed = true;
                 }
@@ -1006,7 +1086,8 @@ namespace VesselPainter.Paint
         }
 
         // Paints the texels of one triangle that lie inside its UV area and inside the brush.
-        private bool PaintTriangle(Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc,
+        // na, nb, nc: the vertex normals, used with surface projection (zero otherwise).
+        private bool PaintTriangle(Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc, Vector3 na, Vector3 nb, Vector3 nc,
             Vector3[] centers, int[] near, int nearCount, float reach, Brush brush, float strength, Color target, bool stroke, float hardness,
             PaintSelection selection, Matrix4x4 toSelection, Vector3 selectionNormal)
         {
@@ -1054,11 +1135,36 @@ namespace VesselPainter.Paint
                     // Where this texel sits on the part, to measure the brush in metres.
                     Vector3 position = a * l0 + b * l1 + c * l2;
 
+                    // Surface projection: the smooth normal at this texel. It must face the camera (with a soft fade
+                    // where the surface turns away, so there is no hard edge) and face the same way as a brush point's
+                    // surface for that point to paint it, which keeps paint out of folds and off the far side of thin
+                    // parts. (After TextureCraft's brush rasterizer.)
+                    float fade = 1f;
+                    Vector3 texelNormal = Vector3.zero;
+                    if (brush.Projected)
+                    {
+                        texelNormal = (na * l0 + nb * l1 + nc * l2).normalized;
+                        float facingCamera = -Vector3.Dot(texelNormal, brush.View);
+                        if (facingCamera <= 0f)
+                        {
+                            continue;
+                        }
+                        fade = SmoothStep(FadeEndCosine, FadeStartCosine, facingCamera);
+                        if (fade <= 0f)
+                        {
+                            continue;
+                        }
+                    }
+
                     // Distance to the nearest brush point, as a fraction of the brush radius, squared.
                     float nearest = float.MaxValue;
                     for (int k = 0; k < nearCount; k++)
                     {
                         int i = near[k];
+                        if (brush.Projected && Vector3.Dot(texelNormal, brush.Depth[i]) <= 0f)
+                        {
+                            continue;
+                        }
                         float d = BrushDistanceSquared(position - centers[i], brush, i);
                         if (d < nearest)
                         {
@@ -1075,7 +1181,7 @@ namespace VesselPainter.Paint
                     }
 
                     int index = y * MaskSize + x;
-                    float falloff = Falloff(Mathf.Sqrt(nearest), hardness);
+                    float falloff = Falloff(Mathf.Sqrt(nearest), hardness) * fade;
                     if (stroke)
                     {
                         // Only the increase over what this stroke already gave this texel.
@@ -1167,15 +1273,41 @@ namespace VesselPainter.Paint
         // no further than the radius along its normal, so they do not paint through to the far side of thin parts.
         private static float BrushDistanceSquared(Vector3 offset, Brush brush, int index)
         {
-            if (brush.Shape == BrushShape.Round)
+            if (brush.Projected)
+            {
+                // Follow the view ray from the texel to the plane of the brush point's surface, and measure there. The
+                // depth is how far along the ray that is. Rays almost parallel to the plane are limited, so a surface seen
+                // edge-on does not stretch the brush without end.
+                Vector3 normal = brush.Depth[index];
+                float across = Vector3.Dot(brush.View, normal);
+                if (Mathf.Abs(across) < MinProjectionCosine)
+                {
+                    across = across < 0f ? -MinProjectionCosine : MinProjectionCosine;
+                }
+                float along = Vector3.Dot(offset, normal) / across;
+                if (Mathf.Abs(along) >= brush.Radius)
+                {
+                    return float.MaxValue;
+                }
+                offset -= brush.View * along;
+                if (brush.Shape == BrushShape.Round)
+                {
+                    float pu = Vector3.Dot(offset, brush.Right[index]);
+                    float pv = Vector3.Dot(offset, brush.Up[index]);
+                    return (pu * pu + pv * pv) / brush.RadiusSquared;
+                }
+            }
+            else if (brush.Shape == BrushShape.Round)
             {
                 return offset.sqrMagnitude / brush.RadiusSquared;
             }
-
-            float depth = Mathf.Abs(Vector3.Dot(offset, brush.Depth[index])) / brush.Radius;
-            if (depth >= 1f)
+            else
             {
-                return float.MaxValue;
+                float depth = Mathf.Abs(Vector3.Dot(offset, brush.Depth[index])) / brush.Radius;
+                if (depth >= 1f)
+                {
+                    return float.MaxValue;
+                }
             }
 
             float u = Vector3.Dot(offset, brush.Right[index]) / brush.Radius;

@@ -9,6 +9,7 @@ namespace VesselPainter.UI
     //
     //   Tool         brush, line, eraser, area fill, clear part, rectangle and lasso selection (with Clear selection)
     //   Mirror mode  everything also happens on the part's symmetry counterparts
+    //   Projection   screen (brush aligned with the screen) or surface (brush on the surface, projected from the camera)
     //   Layers       the four paint layers: select one, click its colour to change it (hidden for the eraser)
     //   Brush        shape (round, square, diamond, star, line, three dots) and angle, size, hardness, and the strength of the current tool (the
     //                eraser has its own)
@@ -104,6 +105,13 @@ namespace VesselPainter.UI
             tool.MirrorMode = GUILayout.Toggle(tool.MirrorMode,
                 ContentWithText("mirror", tool.MirrorMode ? " Mirror mode: on" : " Mirror mode: off",
                     "Mirror mode: symmetry counterparts get the same paint; a part without counterparts is painted symmetrically onto itself, by the editor's symmetry setting"),
+                GUI.skin.button, GUILayout.Height(ActionButtonHeight));
+
+            tool.SurfaceProjection = GUILayout.Toggle(tool.SurfaceProjection,
+                new GUIContent(tool.SurfaceProjection ? "Projection: surface" : "Projection: screen",
+                    tool.SurfaceProjection
+                        ? "Surface: the brush lies on the surface you aim at and is projected from the camera onto neighbouring parts"
+                        : "Screen: the brush is aligned with the screen; click for surface projection"),
                 GUI.skin.button, GUILayout.Height(ActionButtonHeight));
         }
 
