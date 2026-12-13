@@ -1569,7 +1569,7 @@ namespace VesselPainter.Paint
                     touched.Add(part);
                 }
             }
-            PaintNear(points, rights, ups, normals, WithAttached(touched), paintStrength, stroke, Matrix4x4.identity);
+            PaintNear(points, rights, ups, normals, Neighbourhood(touched), paintStrength, stroke, Matrix4x4.identity);
 
             if (!MirrorMode)
             {
@@ -1604,7 +1604,7 @@ namespace VesselPainter.Paint
 
                         Matrix4x4 map = CounterpartMap(part, counterpart);
                         PaintNear(Apply(map, ownPoints), ApplyVectors(map, ownRights), ApplyVectors(map, ownUps), ApplyVectors(map, ownNormals),
-                            WithAttached(new List<Part> { counterpart }), paintStrength, stroke, map.inverse);
+                            Neighbourhood(new List<Part> { counterpart }), paintStrength, stroke, map.inverse);
                     }
                 }
                 else
@@ -1618,33 +1618,63 @@ namespace VesselPainter.Paint
             }
         }
 
-        // The parts and the parts attached to them (parent and children), each once.
-        private static List<Part> WithAttached(List<Part> parts)
+        // The parts, then every other part of the craft. PaintNear keeps only the meshes the brush reaches (by their bounds),
+        // so a stamp at a joint paints whatever part lies there, attached to the picked part or not (a wing on the next
+        // fuselage section, a part attached to the part below). Only parent and children missed those.
+        private static List<Part> Neighbourhood(List<Part> parts)
         {
             var all = new List<Part>();
             foreach (Part part in parts)
             {
-                if (part == null)
-                {
-                    continue;
-                }
-                if (!all.Contains(part))
+                if (part != null && !all.Contains(part))
                 {
                     all.Add(part);
                 }
-                if (part.parent != null && !all.Contains(part.parent))
+            }
+            EditorLogic editor = EditorLogic.fetch;
+            if (editor != null && editor.ship != null && editor.ship.parts != null)
+            {
+                var seen = new HashSet<Part>(all);
+                foreach (Part part in editor.ship.parts)
                 {
-                    all.Add(part.parent);
-                }
-                foreach (Part child in part.children)
-                {
-                    if (child != null && !all.Contains(child))
+                    if (part != null && seen.Add(part))
                     {
-                        all.Add(child);
+                        all.Add(part);
                     }
                 }
             }
             return all;
+        }
+
+        // Each part's own meshes, found once per frame (PaintNear runs for every stroke step and mirror copy).
+        private readonly Dictionary<Part, List<MeshRenderer>> partRenderers = new Dictionary<Part, List<MeshRenderer>>();
+        private int partRenderersFrame = -1;
+
+        private List<MeshRenderer> OwnRenderers(Part part)
+        {
+            if (partRenderersFrame != Time.frameCount)
+            {
+                partRenderers.Clear();
+                partRenderersFrame = Time.frameCount;
+            }
+            List<MeshRenderer> list;
+            if (partRenderers.TryGetValue(part, out list))
+            {
+                return list;
+            }
+            list = new List<MeshRenderer>();
+            foreach (MeshRenderer candidate in part.GetComponentsInChildren<MeshRenderer>())
+            {
+                if (candidate == null || !candidate.enabled || !candidate.gameObject.activeInHierarchy
+                    || candidate.gameObject.name == PaintOverlay.ObjectName || !MeshPicker.IsReadable(candidate)
+                    || FlightGlobals.GetPartUpwardsCached(candidate.gameObject) != part)
+                {
+                    continue;
+                }
+                list.Add(candidate);
+            }
+            partRenderers[part] = list;
+            return list;
         }
 
         // Paints the points on every mesh of the given parts that they reach (the mesh's bounds, widened by the brush).
@@ -1667,11 +1697,9 @@ namespace VesselPainter.Paint
 
             foreach (Part part in parts)
             {
-                foreach (MeshRenderer candidate in part.GetComponentsInChildren<MeshRenderer>())
+                foreach (MeshRenderer candidate in OwnRenderers(part))
                 {
-                    if (candidate == null || !candidate.enabled || !candidate.gameObject.activeInHierarchy
-                        || candidate.gameObject.name == PaintOverlay.ObjectName || !MeshPicker.IsReadable(candidate)
-                        || FlightGlobals.GetPartUpwardsCached(candidate.gameObject) != part)
+                    if (candidate == null)
                     {
                         continue;
                     }
