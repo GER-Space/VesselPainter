@@ -274,6 +274,81 @@ namespace VesselPainter.Paint
 
         // Surface normals averaged with their neighbours along a stroke, so the brush turns smoothly where the surface's
         // curvature or the part under it changes.
+        // Surface projection: the average surface normal under the brush, so a stamp on a sharp edge lies between the two
+        // faces instead of on one of them. Picks the centre and a ring of points at FootprintRing of the radius on the
+        // screen; hits far from the centre (another part behind) are left out.
+        private const int FootprintSamples = 8;
+        private const float FootprintRing = 0.7f;
+
+        private Vector3 FootprintNormal(Vector3 center, Vector3 centerNormal)
+        {
+            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
+            {
+                return centerNormal;
+            }
+
+            Camera cam = EditorCamera.Instance.cam;
+            Vector3 screenCenter = cam.WorldToScreenPoint(center);
+            if (screenCenter.z <= 0f)
+            {
+                return centerNormal;
+            }
+            float pixels = Vector2.Distance(screenCenter, cam.WorldToScreenPoint(center + cam.transform.right * radius));
+            if (pixels < 2f)
+            {
+                return centerNormal;
+            }
+
+            Vector3 sum = centerNormal;
+            float limitSquared = 4f * radius * radius;
+            for (int k = 0; k < FootprintSamples; k++)
+            {
+                float angle = k * 2f * Mathf.PI / FootprintSamples;
+                Vector2 screenPoint = (Vector2)screenCenter + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * (pixels * FootprintRing);
+                MeshRenderer renderer;
+                Vector3 point;
+                Vector3 normal;
+                if (TryPickAtScreen(screenPoint, out renderer, out point, out normal) && (point - center).sqrMagnitude <= limitSquared)
+                {
+                    sum += normal;
+                }
+            }
+            return sum.sqrMagnitude > 1e-12f ? sum.normalized : centerNormal;
+        }
+
+        // FootprintNormal for the points of a stroke: worked out every half radius along it, and blended in between.
+        private Vector3[] FootprintNormals(Vector3[] points, Vector3[] normals)
+        {
+            var result = (Vector3[])normals.Clone();
+            if (points.Length == 0)
+            {
+                return result;
+            }
+
+            float spacingSquared = 0.25f * radius * radius;
+            int previous = -1;
+            for (int i = 0; i < points.Length; i++)
+            {
+                bool last = i == points.Length - 1;
+                if (previous >= 0 && !last && (points[i] - points[previous]).sqrMagnitude < spacingSquared)
+                {
+                    continue;
+                }
+
+                result[i] = FootprintNormal(points[i], normals[i]);
+                if (previous >= 0)
+                {
+                    for (int k = previous + 1; k < i; k++)
+                    {
+                        float t = (float)(k - previous) / (i - previous);
+                        result[k] = Vector3.Slerp(result[previous], result[i], t).normalized;
+                    }
+                }
+                previous = i;
+            }
+            return result;
+        }
+
         private static Vector3[] SmoothNormals(Vector3[] normals)
         {
             const int Reach = 3;
@@ -756,6 +831,10 @@ namespace VesselPainter.Paint
 
             MeshRenderer renderer;
             previewValid = TryPickAtScreen(Input.mousePosition, out renderer, out previewCenter, out previewNormal);
+            if (previewValid && SurfaceProjection)
+            {
+                previewNormal = FootprintNormal(previewCenter, previewNormal);
+            }
         }
 
         // A rectangle around (centre, 0) with half sizes in units of the brush radius.
@@ -1556,7 +1635,7 @@ namespace VesselPainter.Paint
             }
 
             Vector3[] points = pointList.ToArray();
-            Vector3[] normals = SurfaceProjection ? SmoothNormals(normalList.ToArray()) : normalList.ToArray();
+            Vector3[] normals = SurfaceProjection ? SmoothNormals(FootprintNormals(points, normalList.ToArray())) : normalList.ToArray();
             Vector3[] rights;
             Vector3[] ups;
             Frames(points, normals, !stroke, out rights, out ups);
