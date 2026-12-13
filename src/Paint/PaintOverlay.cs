@@ -13,8 +13,8 @@ namespace VesselPainter.Paint
         // Channel for the eraser: takes all four weights back to zero.
         public const int EraseChannel = 4;
 
-        // Brush shapes. Round is measured in 3D. The others lie on the surface: each brush point has its own frame, two
-        // axes in the surface's plane (given in world space) and the surface normal, so the shape follows the part.
+        // Brush shapes. Round is measured in 3D. The others are measured along two axes per brush point (given in world
+        // space; the tool passes the screen's axes) and reach no further than the radius at right angles to them.
         public enum BrushShape { Round, Square, Diamond, Star, Line, Dots }
 
         // Line: an upright bar through the brush (from -1 to 1 along its up axis) whose thickness is one fifth of its length.

@@ -180,7 +180,7 @@ namespace VesselPainter.UI
             GUILayout.BeginHorizontal();
             GUILayout.Label("Shape", GUILayout.Width(64f), GUILayout.Height(ShapeButtonSize));
             ShapeButton(PaintOverlay.BrushShape.Round, "shape_round", "Round brush");
-            ShapeButton(PaintOverlay.BrushShape.Square, "shape_square", "Square brush, lying on the surface; turn it with Angle");
+            ShapeButton(PaintOverlay.BrushShape.Square, "shape_square", "Square brush, square on the screen; turn it with Angle");
             ShapeButton(PaintOverlay.BrushShape.Diamond, "shape_diamond", "Diamond brush; turn it with Angle");
             ShapeButton(PaintOverlay.BrushShape.Star, "shape_star", "Five-pointed star, one point up; turn it with Angle");
             ShapeButton(PaintOverlay.BrushShape.Line, "shape_line", "Line: an upright bar, one fifth as thick as long; on a line it paints a wide stripe");

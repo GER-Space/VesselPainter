@@ -153,8 +153,8 @@ namespace VesselPainter.Paint
         // Mirror mode: everything painted, erased or cleared on a part also happens on its symmetry counterparts.
         public bool MirrorMode { get; set; }
 
-        // Brush shape and, for the shapes other than round, its angle on the surface in degrees (around the surface normal,
-        // from the camera's right). Shared by brush, line and eraser.
+        // Brush shape and, for the shapes other than round, its angle on the screen in degrees. Shared by brush, line and
+        // eraser.
         public PaintOverlay.BrushShape Shape { get; set; }
 
         private float angle;
@@ -165,11 +165,11 @@ namespace VesselPainter.Paint
             set { angle = Mathf.Repeat(value, 180f); }
         }
 
-        // The brush's frame on the surface at one point: two axes lying in the surface's plane. 'direction' (world space,
-        // may be zero) is where the brush's sideways axis should point, such as along a line; without it, the camera's
-        // right laid onto the surface. Up is at right angles to it in the surface's plane (the camera's up for an unturned
-        // brush on a surface facing the camera). Angle turns both around the normal.
-        private void SurfaceFrame(Vector3 normal, Vector3 direction, out Vector3 right, out Vector3 up)
+        // The brush axes in world space: the camera's right and up, turned by Angle, and along a line by the line's
+        // direction on the screen. Every brush point and every part uses the same axes (and the depth limit runs along
+        // the view), so a stroke flows across part boundaries without gaps or edges. (A brush laid onto each surface was
+        // tried: where parts meet at an angle, each side got its own frame and the joint showed.)
+        private void ScreenFrame(out Vector3 right, out Vector3 up)
         {
             right = Vector3.zero;
             up = Vector3.zero;
@@ -179,33 +179,22 @@ namespace VesselPainter.Paint
             }
 
             Transform view = EditorCamera.Instance.cam.transform;
-            if (normal.sqrMagnitude < 1e-8f)
-            {
-                normal = -view.forward;
-            }
-            normal.Normalize();
-
-            Vector3 along = direction - normal * Vector3.Dot(direction, normal);
-            if (along.sqrMagnitude < 1e-10f)
-            {
-                along = view.right - normal * Vector3.Dot(view.right, normal);
-            }
-            if (along.sqrMagnitude < 1e-10f)
-            {
-                along = view.up - normal * Vector3.Dot(view.up, normal);
-            }
-
-            right = along.normalized;
-            up = Vector3.Cross(right, normal);
-            Quaternion turn = Quaternion.AngleAxis(angle, normal);
-            right = turn * right;
-            up = turn * up;
+            Quaternion turn = Quaternion.AngleAxis(lineAngle - angle, view.forward);
+            right = turn * view.right;
+            up = turn * view.up;
         }
 
-        // The brush frame of every point (see SurfaceFrame), or null for the round brush, which needs none. Along a line,
-        // each point's sideways axis follows the line on the surface (from its neighbours), so the brush turns with it
-        // around curved parts; otherwise it follows the camera's right.
-        private void Frames(Vector3[] points, Vector3[] normals, bool alongLine, out Vector3[] rights, out Vector3[] ups)
+        // While a line is painted or previewed: its direction on the screen, in degrees counter-clockwise from the right.
+        private float lineAngle;
+
+        private static float ScreenAngle(Vector2 from, Vector2 to)
+        {
+            Vector2 direction = to - from;
+            return direction.sqrMagnitude > 1e-4f ? Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg : 0f;
+        }
+
+        // The brush axes of every point (the same screen axes for all, see ScreenFrame), or null for the round brush.
+        private void Frames(int count, out Vector3[] rights, out Vector3[] ups)
         {
             rights = null;
             ups = null;
@@ -214,21 +203,20 @@ namespace VesselPainter.Paint
                 return;
             }
 
-            rights = new Vector3[points.Length];
-            ups = new Vector3[points.Length];
-            for (int i = 0; i < points.Length; i++)
+            Vector3 right, up;
+            ScreenFrame(out right, out up);
+            rights = new Vector3[count];
+            ups = new Vector3[count];
+            for (int i = 0; i < count; i++)
             {
-                Vector3 direction = alongLine && points.Length > 1
-                    ? points[Mathf.Min(i + 1, points.Length - 1)] - points[Mathf.Max(i - 1, 0)]
-                    : Vector3.zero;
-                SurfaceFrame(normals[i], direction, out rights[i], out ups[i]);
+                rights[i] = right;
+                ups[i] = up;
             }
         }
 
         // Where the brush outline is drawn: the point on the craft under the mouse, while a brush tool is active.
         private bool previewValid;
         private Vector3 previewCenter;
-        private Vector3 previewNormal;
 
         // The part of the brush radius painted at full strength; the rest fades to the edge. Shared by brush and eraser.
         public float Hardness
@@ -690,7 +678,7 @@ namespace VesselPainter.Paint
             }
 
             MeshRenderer renderer;
-            previewValid = TryPickAtScreen(Input.mousePosition, out renderer, out previewCenter, out previewNormal);
+            previewValid = TryPickAtScreen(Input.mousePosition, out renderer, out previewCenter);
         }
 
         // A rectangle around (centre, 0) with half sizes in units of the brush radius.
@@ -726,8 +714,10 @@ namespace VesselPainter.Paint
 
             Camera cam = EditorCamera.Instance.cam;
             Vector3 right, up;
-            // The outline lies on the surface; with a line pending, it shows the brush turned along the line to the mouse.
-            SurfaceFrame(previewNormal, lineStartSet ? previewCenter - lineStart : Vector3.zero, out right, out up);
+            // With a line pending, the outline shows the brush turned along the line to the mouse.
+            lineAngle = lineStartSet ? ScreenAngle(cam.WorldToScreenPoint(lineStart), Input.mousePosition) : 0f;
+            ScreenFrame(out right, out up);
+            lineAngle = 0f;
             if (right == Vector3.zero)
             {
                 right = cam.transform.right;
@@ -1348,8 +1338,21 @@ namespace VesselPainter.Paint
         }
 
         // Paints along the screen between two points, so the line follows the surfaces it passes over, across parts.
-        // A line (stroke false) turns the brush to follow it on the surface; a drag stroke keeps the brush as set.
+        // A line (stroke false) turns the brush to follow its direction on the screen; a drag stroke keeps the brush as set.
         private void PaintScreenLine(Vector2 from, Vector2 to, float strength, bool stroke)
+        {
+            lineAngle = stroke ? 0f : ScreenAngle(from, to);
+            try
+            {
+                PaintScreenLineSamples(from, to, strength, stroke);
+            }
+            finally
+            {
+                lineAngle = 0f;
+            }
+        }
+
+        private void PaintScreenLineSamples(Vector2 from, Vector2 to, float strength, bool stroke)
         {
             float length = Vector2.Distance(from, to);
             int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSampleSpacing), 1, MaxLineSamples);
@@ -1458,13 +1461,14 @@ namespace VesselPainter.Paint
 
         // Paints world points on one renderer, and with mirror mode on, the matching points on the same renderer of each
         // symmetry counterpart of its part.
-        // normals: the surface normal at each point. The brush frames are worked out here, on the side the stroke was made
-        // on, and carried over to the copies with the same maps as the points, so mirrored copies get mirrored shapes.
+        // normals: the surface normal at each point (kept with the points for later use; the brush uses the screen axes).
+        // The brush frames are worked out here, on the side the stroke was made on, and carried over to the copies with
+        // the same maps as the points, so mirrored copies get mirrored shapes.
         private void PaintOnRenderer(MeshRenderer renderer, Vector3[] worldPoints, Vector3[] normals, float paintStrength, bool stroke)
         {
             Vector3[] rights;
             Vector3[] ups;
-            Frames(worldPoints, normals, !stroke, out rights, out ups);
+            Frames(worldPoints.Length, out rights, out ups);
             PaintOne(renderer, worldPoints, rights, ups, paintStrength, stroke, Matrix4x4.identity);
             if (!MirrorMode)
             {
