@@ -83,6 +83,12 @@ namespace VesselPainter.Paint
             public Vector3[] Vertices;
             public Vector2[] Uv1;
 
+            // Set when the layout split vertices shared by islands that were moved apart (see UvLayout.Result): the
+            // original vertex of every vertex of the overlay mesh, and the number of triangle indices of each submesh,
+            // in the order of Triangles.
+            public int[] VertexSource;
+            public int[] SubMeshLengths;
+
             // Worked out when area fill first needs them:
             // per triangle, the triangles that share an edge at the same position (so UV seams do not split the surface)
             public int[][] Neighbours;
@@ -123,14 +129,79 @@ namespace VesselPainter.Paint
                 uv0 = new Vector2[sourceMesh.vertexCount];
             }
             int[] triangles = AllTriangles(sourceMesh);
+            UvLayout.Result result = UvLayout.Build(uv0, triangles);
+            Vector3[] vertices = sourceMesh.vertices;
             layout = new MeshLayout
             {
-                Triangles = triangles,
-                Vertices = sourceMesh.vertices,
-                Uv1 = UvLayout.Build(uv0, triangles).Uv
+                Triangles = result.Triangles ?? triangles,
+                Vertices = result.VertexSource != null ? Gather(vertices, result.VertexSource) : vertices,
+                Uv1 = result.Uv,
+                VertexSource = result.VertexSource
             };
+            if (result.VertexSource != null)
+            {
+                layout.SubMeshLengths = new int[sourceMesh.subMeshCount];
+                for (int s = 0; s < sourceMesh.subMeshCount; s++)
+                {
+                    layout.SubMeshLengths[s] = (int)sourceMesh.GetIndexCount(s);
+                }
+            }
             layouts[sourceMesh] = layout;
             return layout;
+        }
+
+        private static T[] Gather<T>(T[] values, int[] source)
+        {
+            var gathered = new T[source.Length];
+            for (int i = 0; i < source.Length; i++)
+            {
+                gathered[i] = values[source[i]];
+            }
+            return gathered;
+        }
+
+        // Gives the overlay's copy of the mesh the split vertices of the layout: every vertex attribute is copied from the
+        // vertex it came from, and each submesh gets its triangles with the copies. Only our copy changes.
+        private static void SplitMesh(Mesh mesh, MeshLayout layout)
+        {
+            int[] source = layout.VertexSource;
+            Vector3[] normals = mesh.normals;
+            Vector4[] tangents = mesh.tangents;
+            Vector2[] uv = mesh.uv;
+            Color32[] colors = mesh.colors32;
+            int originalCount = mesh.vertexCount;
+
+            if (source.Length > 65535)
+            {
+                mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            }
+            mesh.vertices = layout.Vertices;
+            if (normals.Length == originalCount)
+            {
+                mesh.normals = Gather(normals, source);
+            }
+            if (tangents.Length == originalCount)
+            {
+                mesh.tangents = Gather(tangents, source);
+            }
+            if (uv.Length == originalCount)
+            {
+                mesh.uv = Gather(uv, source);
+            }
+            if (colors.Length == originalCount)
+            {
+                mesh.colors32 = Gather(colors, source);
+            }
+
+            int start = 0;
+            for (int s = 0; s < layout.SubMeshLengths.Length; s++)
+            {
+                var part = new int[layout.SubMeshLengths[s]];
+                System.Array.Copy(layout.Triangles, start, part, 0, part.Length);
+                mesh.SetTriangles(part, s, false);
+                start += part.Length;
+            }
+            mesh.RecalculateBounds();
         }
 
         public PaintOverlay(MeshRenderer source, Shader shader, Color[] palette)
@@ -146,6 +217,10 @@ namespace VesselPainter.Paint
             triangles = layout.Triangles;
             uv1 = layout.Uv1;
             vertices = layout.Vertices;
+            if (layout.VertexSource != null)
+            {
+                SplitMesh(mesh, layout);
+            }
             mesh.SetUVs(1, uv1);
 
             // The shader lights the paint with a normal in tangent space, which needs tangents. Models without a normal map

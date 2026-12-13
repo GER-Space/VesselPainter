@@ -21,7 +21,13 @@ namespace VesselPainter.Paint
 
         public struct Result
         {
-            public Vector2[] Uv;     // one per vertex
+            public Vector2[] Uv;     // one per vertex (per vertex of the split mesh when VertexSource is set)
+            // When islands that are moved apart share vertices (mirrored halves meeting on the mirror line), those vertices
+            // are split so each island has its own: VertexSource gives the original vertex of every vertex of the split
+            // mesh (the first ones are the originals, the copies follow), and Triangles the triangles using them. Both
+            // are null when nothing was split.
+            public int[] VertexSource;
+            public int[] Triangles;
             public int Islands;
             public bool Overlapping; // UV0 had overlapping islands
             public bool OutOfRange;  // UV0 had islands outside the unit square
@@ -38,7 +44,7 @@ namespace VesselPainter.Paint
                 return result;
             }
 
-            int[] islandOfTriangle = FindIslands(triangles, out result.Islands);
+            int[] islandOfTriangle = FindIslands(uv0, triangles, out result.Islands);
 
             var min = new Vector2[result.Islands];
             var max = new Vector2[result.Islands];
@@ -92,25 +98,88 @@ namespace VesselPainter.Paint
                 return result; // does not fit even when shrunk; UV0 stays as it is
             }
 
-            var uv1 = new Vector2[uv0.Length];
+            // A vertex can have only one UV1, so a vertex used by triangles of two islands gets a copy for the second.
+            int[] splitTriangles;
+            int[] vertexSource = SplitSharedVertices(uv0.Length, triangles, islandOfTriangle, out splitTriangles);
+            int vertexCount = vertexSource != null ? vertexSource.Length : uv0.Length;
+            int[] tris = splitTriangles ?? triangles;
+
+            var uv1 = new Vector2[vertexCount];
             for (int t = 0; t < triCount; t++)
             {
                 int island = islandOfTriangle[t];
                 for (int c = 0; c < 3; c++)
                 {
-                    int v = triangles[t * 3 + c];
-                    uv1[v] = place[island] + (uv0[v] - min[island]) * scale;
+                    int v = tris[t * 3 + c];
+                    int original = vertexSource != null ? vertexSource[v] : v;
+                    uv1[v] = place[island] + (uv0[original] - min[island]) * scale;
                 }
             }
 
             result.Uv = uv1;
+            result.VertexSource = vertexSource;
+            result.Triangles = splitTriangles;
             result.Packed = true;
             result.Scale = scale;
             return result;
         }
 
-        // Island id per triangle. Triangles join when they share an edge with the same vertex indices.
-        private static int[] FindIslands(int[] triangles, out int islandCount)
+        // Gives every island its own vertices: a vertex already used by another island is copied. Returns the original
+        // vertex of each vertex (originals first) and the triangles with the copies, or null when no vertex is shared.
+        private static int[] SplitSharedVertices(int vertexCount, int[] triangles, int[] islandOfTriangle, out int[] splitTriangles)
+        {
+            splitTriangles = null;
+            var islandOfVertex = new int[vertexCount];
+            for (int v = 0; v < vertexCount; v++)
+            {
+                islandOfVertex[v] = -1;
+            }
+
+            List<int> source = null;
+            Dictionary<long, int> copies = null;
+            for (int i = 0; i < triangles.Length; i++)
+            {
+                int v = triangles[i];
+                int island = islandOfTriangle[i / 3];
+                if (islandOfVertex[v] < 0)
+                {
+                    islandOfVertex[v] = island;
+                    continue;
+                }
+                if (islandOfVertex[v] == island)
+                {
+                    continue;
+                }
+
+                if (source == null)
+                {
+                    source = new List<int>(vertexCount + 16);
+                    for (int k = 0; k < vertexCount; k++)
+                    {
+                        source.Add(k);
+                    }
+                    copies = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+                    splitTriangles = (int[])triangles.Clone();
+                }
+
+                long key = ((long)island << 32) | (uint)v;
+                int copy;
+                if (!copies.TryGetValue(key, out copy))
+                {
+                    copy = source.Count;
+                    source.Add(v);
+                    copies[key] = copy;
+                }
+                splitTriangles[i] = copy;
+            }
+            return source != null ? source.ToArray() : null;
+        }
+
+        // Island id per triangle. Triangles join when they share an edge with the same vertex indices and their UV triangles
+        // wind the same way. Mirrored halves of a model often share the vertices on the mirror line, so without the winding
+        // test both halves were one island, and their overlap in UV space was never checked (only different islands are
+        // compared), so they were not repacked. Mirroring flips the winding, so the halves now become separate islands.
+        private static int[] FindIslands(Vector2[] uv, int[] triangles, out int islandCount)
         {
             int triCount = triangles.Length / 3;
             int[] parent = new int[triCount];
@@ -119,9 +188,17 @@ namespace VesselPainter.Paint
                 parent[i] = i;
             }
 
-            var edgeOwner = new Dictionary<long, int>(triangles.Length, EdgeKeyComparer.Instance);
+            // One owner per edge and winding. Degenerate triangles cover no texels and count as the first winding.
+            var ownerForward = new Dictionary<long, int>(triangles.Length, EdgeKeyComparer.Instance);
+            var ownerMirrored = new Dictionary<long, int>(triangles.Length, EdgeKeyComparer.Instance);
             for (int t = 0; t < triCount; t++)
             {
+                Vector2 a = uv[triangles[t * 3]];
+                Vector2 b = uv[triangles[t * 3 + 1]];
+                Vector2 c = uv[triangles[t * 3 + 2]];
+                float signedArea = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+                Dictionary<long, int> edgeOwner = signedArea < -Epsilon * Epsilon ? ownerMirrored : ownerForward;
+
                 for (int e = 0; e < 3; e++)
                 {
                     long key = EdgeKey(triangles[t * 3 + e], triangles[t * 3 + (e + 1) % 3]);
