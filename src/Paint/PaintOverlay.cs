@@ -496,7 +496,7 @@ namespace VesselPainter.Paint
 
                 // With a selection, the triangle's normal tells whether it faces the selection's camera.
                 Vector3 normal = selection != null ? toSelection.MultiplyVector(Vector3.Cross(b - a, c - a)) : Vector3.zero;
-                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, near, nearCount, brush, strength, target, stroke, hardness,
+                if (PaintTriangle(a, b, c, uv1[i0], uv1[i1], uv1[i2], centers, near, nearCount, reach, brush, strength, target, stroke, hardness,
                     selection, toSelection, normal))
                 {
                     changed = true;
@@ -1007,7 +1007,7 @@ namespace VesselPainter.Paint
 
         // Paints the texels of one triangle that lie inside its UV area and inside the brush.
         private bool PaintTriangle(Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc,
-            Vector3[] centers, int[] near, int nearCount, Brush brush, float strength, Color target, bool stroke, float hardness,
+            Vector3[] centers, int[] near, int nearCount, float reach, Brush brush, float strength, Color target, bool stroke, float hardness,
             PaintSelection selection, Matrix4x4 toSelection, Vector3 selectionNormal)
         {
             float denom = (ub.x - ua.x) * (uc.y - ua.y) - (uc.x - ua.x) * (ub.y - ua.y);
@@ -1025,6 +1025,13 @@ namespace VesselPainter.Paint
             int x1 = Mathf.Clamp(Mathf.CeilToInt(maxX * MaskSize - 0.5f), 0, MaskSize - 1);
             int y0 = Mathf.Clamp(Mathf.FloorToInt(minY * MaskSize - 0.5f), 0, MaskSize - 1);
             int y1 = Mathf.Clamp(Mathf.CeilToInt(maxY * MaskSize - 0.5f), 0, MaskSize - 1);
+
+            // Only the brush's footprint in this triangle is visited, not the triangle's whole box in the mask. Large
+            // triangles (wings are often a few big flat ones) otherwise cost most of the mask per brush stamp.
+            if (!LimitToBrush(a, b, c, ua, ub, uc, centers, near, nearCount, reach, ref x0, ref x1, ref y0, ref y1))
+            {
+                return false;
+            }
 
             bool changed = false;
             const float inside = -1e-4f;
@@ -1093,6 +1100,66 @@ namespace VesselPainter.Paint
             }
 
             return changed;
+        }
+
+        // Narrows the texel box [x0..x1] x [y0..y1] to where the brush points can reach in this triangle: each point is
+        // projected onto the triangle's plane and mapped to UV, and the brush reach becomes a UV distance with the largest
+        // stretch of the triangle's map from its plane to UV (largest singular value). Returns false when nothing is left.
+        private static bool LimitToBrush(Vector3 a, Vector3 b, Vector3 c, Vector2 ua, Vector2 ub, Vector2 uc,
+            Vector3[] centers, int[] near, int nearCount, float reach, ref int x0, ref int x1, ref int y0, ref int y1)
+        {
+            Vector3 e1 = b - a;
+            Vector3 e2 = c - a;
+            float d00 = Vector3.Dot(e1, e1);
+            float d01 = Vector3.Dot(e1, e2);
+            float d11 = Vector3.Dot(e2, e2);
+            float planeDenom = d00 * d11 - d01 * d01;
+            if (planeDenom <= 1e-20f || d00 <= 1e-20f)
+            {
+                return true; // degenerate in 3D: keep the full box
+            }
+
+            // The triangle in its own plane: e1 along x, e2 at (e2x, e2y).
+            float length1 = Mathf.Sqrt(d00);
+            float e2x = d01 / length1;
+            float e2y = Mathf.Sqrt(Mathf.Max(d11 - e2x * e2x, 0f));
+            if (e2y <= 1e-10f)
+            {
+                return true;
+            }
+
+            // The map from the plane to UV: M times the plane coordinates of e1 and e2 gives their UV edges.
+            Vector2 du1 = ub - ua;
+            Vector2 du2 = uc - ua;
+            float m00 = du1.x / length1;
+            float m10 = du1.y / length1;
+            float m01 = (du2.x - du1.x * e2x / length1) / e2y;
+            float m11 = (du2.y - du1.y * e2x / length1) / e2y;
+            float sumSquares = m00 * m00 + m01 * m01 + m10 * m10 + m11 * m11;
+            float det = m00 * m11 - m01 * m10;
+            float stretch = Mathf.Sqrt(0.5f * (sumSquares + Mathf.Sqrt(Mathf.Max(sumSquares * sumSquares - 4f * det * det, 0f))));
+            float uvReach = reach * stretch + 1.5f / MaskSize;
+
+            float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+            for (int k = 0; k < nearCount; k++)
+            {
+                Vector3 offset = centers[near[k]] - a;
+                float d20 = Vector3.Dot(offset, e1);
+                float d21 = Vector3.Dot(offset, e2);
+                float s = (d11 * d20 - d01 * d21) / planeDenom;
+                float t = (d00 * d21 - d01 * d20) / planeDenom;
+                Vector2 uv = ua + du1 * s + du2 * t;
+                minX = Mathf.Min(minX, uv.x - uvReach);
+                maxX = Mathf.Max(maxX, uv.x + uvReach);
+                minY = Mathf.Min(minY, uv.y - uvReach);
+                maxY = Mathf.Max(maxY, uv.y + uvReach);
+            }
+
+            x0 = Mathf.Max(x0, Mathf.FloorToInt(minX * MaskSize - 0.5f));
+            x1 = Mathf.Min(x1, Mathf.CeilToInt(maxX * MaskSize - 0.5f));
+            y0 = Mathf.Max(y0, Mathf.FloorToInt(minY * MaskSize - 0.5f));
+            y1 = Mathf.Min(y1, Mathf.CeilToInt(maxY * MaskSize - 0.5f));
+            return x0 <= x1 && y0 <= y1;
         }
 
         // Distance from brush point 'index' (offset in the mesh's own space) as a fraction of the radius, squared; 1 or more
