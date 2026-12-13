@@ -31,9 +31,10 @@ namespace VesselPainter.Paint
         // its normal and the view, nothing from 85 degrees (cosines of those angles).
         private const float FadeStartCosine = 0.3420f;
 
-        // Screen projection: a point paints texels whose normal is turned up to about 107 degrees from its own, so a
-        // stamp on an edge still covers the visible side faces, but not the far side of a thin part (about 180 degrees).
-        private const float MinScreenNormalAgreement = -0.3f;
+        // A point paints texels whose normal is turned up to about 107 degrees from its own: a stamp at a joint or on an
+        // edge still covers the neighbouring part or side face (about 90 degrees, e.g. a wing root on a fuselage), but not
+        // the far side of a thin part (about 180 degrees). Requiring the same hemisphere (90 degrees) left joints unpainted.
+        private const float MinNormalAgreement = -0.3f;
         private const float FadeEndCosine = 0.0872f;
 
         private static float SmoothStep(float from, float to, float x)
@@ -1164,10 +1165,10 @@ namespace VesselPainter.Paint
                     // Where this texel sits on the part, to measure the brush in metres.
                     Vector3 position = a * l0 + b * l1 + c * l2;
 
-                    // Surface projection: the smooth normal at this texel. It must face the camera (with a soft fade
-                    // where the surface turns away, so there is no hard edge) and face the same way as a brush point's
-                    // surface for that point to paint it, which keeps paint out of folds and off the far side of thin
-                    // parts. (After TextureCraft's brush rasterizer.)
+                    // The smooth normal at this texel. In surface projection it must face the camera (with a soft fade
+                    // where the surface turns away, so there is no hard edge). In both modes it must face about the same
+                    // way as a brush point's surface for that point to paint it (see MinNormalAgreement), which keeps
+                    // paint off the far side of thin parts. (After TextureCraft's brush rasterizer.)
                     float fade = 1f;
                     Vector3 texelNormal = Vector3.zero;
                     if (brush.Normals != null || brush.Projected)
@@ -1194,7 +1195,7 @@ namespace VesselPainter.Paint
                     {
                         int i = near[k];
                         if (brush.Normals != null
-                            && Vector3.Dot(texelNormal, brush.Normals[i]) <= (brush.Projected ? 0f : MinScreenNormalAgreement))
+                            && Vector3.Dot(texelNormal, brush.Normals[i]) <= MinNormalAgreement)
                         {
                             continue;
                         }
