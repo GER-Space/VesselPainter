@@ -39,7 +39,7 @@ namespace VesselPainter.Paint
         private const float DefaultHardness = 0.8f;
 
         // Line mode samples the screen between the two clicks this many pixels apart.
-        // At most this many pixels apart, closer for brushes that are small on the screen (see LineSpacingPixels).
+        // Screen samples of strokes and lines are this many pixels apart; FillIn adds the points between them on the surface.
         private const float LineSampleSpacing = 4f;
         private const int MaxLineSamples = 3000;
         // Brush points along a line or stroke are filled in on each mesh so they are at most this part of the radius
@@ -1352,7 +1352,10 @@ namespace VesselPainter.Paint
         private void PaintScreenLine(Vector2 from, Vector2 to, float strength, bool stroke)
         {
             float length = Vector2.Distance(from, to);
-            int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSpacingPixels(from)), 1, MaxLineSamples);
+            int steps = Mathf.Clamp(Mathf.CeilToInt(length / LineSampleSpacing), 1, MaxLineSamples);
+            // The samples are LineSampleSpacing pixels apart; FillIn closes the gaps between them on the surface. It may
+            // bridge at least the surface distance of a few samples, also when the brush is tiny on the screen.
+            float sampleGap = SampleGapOnSurface(from);
 
             Part fallback = null;
             if (EditorCamera.Instance != null && EditorCamera.Instance.cam != null)
@@ -1391,7 +1394,7 @@ namespace VesselPainter.Paint
             {
                 Vector3[] points;
                 Vector3[] normals;
-                FillIn(pair.Value, normalsByRenderer[pair.Key], out points, out normals);
+                FillIn(pair.Value, normalsByRenderer[pair.Key], sampleGap, out points, out normals);
                 PaintOnRenderer(pair.Key, points, normals, strength, stroke);
             }
         }
@@ -1405,29 +1408,29 @@ namespace VesselPainter.Paint
             }
         }
 
-        // Screen spacing of the line samples: LineSampleSpacing, or closer when the brush is small on the screen, so the
-        // samples are about one step (StepFraction of the radius) apart on the surface.
-        private float LineSpacingPixels(Vector2 screenPoint)
+        // How far apart neighbouring screen samples can lie on the surface: a few sample spacings at the depth of the craft
+        // under the screen point (from the camera's distance, so no extra pick is needed).
+        private float SampleGapOnSurface(Vector2 screenPoint)
         {
-            MeshRenderer renderer;
-            Vector3 point;
-            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null || !TryPickAtScreen(screenPoint, out renderer, out point))
+            if (EditorCamera.Instance == null || EditorCamera.Instance.cam == null)
             {
-                return LineSampleSpacing;
+                return 0f;
             }
 
             Camera cam = EditorCamera.Instance.cam;
-            float radiusPixels = Vector3.Distance(cam.WorldToScreenPoint(point), cam.WorldToScreenPoint(point + cam.transform.right * radius));
-            return Mathf.Clamp(radiusPixels * StepFraction, 0.5f, LineSampleSpacing);
+            float depth = previewValid ? Vector3.Dot(previewCenter - cam.transform.position, cam.transform.forward) : 10f;
+            depth = Mathf.Max(depth, cam.nearClipPlane);
+            float pixelSize = 2f * depth * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1f, cam.pixelHeight);
+            return pixelSize * LineSampleSpacing * LineMaxGap;
         }
 
         // Adds points between neighbouring brush points that are more than one step apart, so the stamps overlap. Points
         // further apart than LineMaxGap radii (the line left this mesh in between) are not joined.
         // The surface normals are filled in the same way, blended between their neighbours.
-        private void FillIn(List<Vector3> points, List<Vector3> normals, out Vector3[] filledPoints, out Vector3[] filledNormals)
+        private void FillIn(List<Vector3> points, List<Vector3> normals, float sampleGap, out Vector3[] filledPoints, out Vector3[] filledNormals)
         {
             float step = Mathf.Max(radius * StepFraction, 1e-4f);
-            float maxGap = radius * LineMaxGap;
+            float maxGap = Mathf.Max(radius * LineMaxGap, sampleGap);
             var filled = new List<Vector3>(points.Count);
             var filledN = new List<Vector3>(points.Count);
             for (int i = 0; i < points.Count; i++)

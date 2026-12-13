@@ -29,7 +29,6 @@ namespace VesselPainter.Paint
         }
 
         // Closest hit of the ray on this renderer's mesh. worldPoint is in world space; distance is from the ray origin.
-        // The triangles are moved to world space first, so the ray and the mesh are compared in the same space.
         public static bool TryPick(Ray worldRay, MeshRenderer renderer, out Vector3 worldPoint, out float distance)
         {
             Vector3 worldNormal;
@@ -37,6 +36,10 @@ namespace VesselPainter.Paint
         }
 
         // Also gives the normal of the triangle that was hit, in world space, facing the ray's origin.
+        // The ray is moved into the mesh's own space (not the vertices into world space), so a pick needs no allocation
+        // and no work per vertex. The ray keeps its parameter t under the move (direction moved as a vector, not
+        // normalised), so the hit point and distance in world space come straight from t. This holds for scaled and
+        // mirrored transforms too, so the ray and the mesh are still compared in the same space.
         public static bool TryPick(Ray worldRay, MeshRenderer renderer, out Vector3 worldPoint, out float distance, out Vector3 worldNormal)
         {
             worldPoint = Vector3.zero;
@@ -55,40 +58,40 @@ namespace VesselPainter.Paint
             }
 
             MeshData data = GetData(filter.sharedMesh);
-            Transform transform = renderer.transform;
-            var worldVertices = new Vector3[data.Vertices.Length];
-            for (int i = 0; i < worldVertices.Length; i++)
-            {
-                worldVertices[i] = transform.TransformPoint(data.Vertices[i]);
-            }
+            Matrix4x4 worldToLocal = renderer.transform.worldToLocalMatrix;
+            Vector3 origin = worldToLocal.MultiplyPoint3x4(worldRay.origin);
+            Vector3 direction = worldToLocal.MultiplyVector(worldRay.direction);
+            Vector3[] vertices = data.Vertices;
+            int[] triangles = data.Triangles;
 
-            bool hit = false;
-            for (int i = 0; i < data.Triangles.Length; i += 3)
+            int best = -1;
+            for (int i = 0; i < triangles.Length; i += 3)
             {
                 float t;
-                if (!IntersectTriangle(worldRay.origin, worldRay.direction,
-                        worldVertices[data.Triangles[i]],
-                        worldVertices[data.Triangles[i + 1]],
-                        worldVertices[data.Triangles[i + 2]], out t))
-                {
-                    continue;
-                }
-
-                if (t < distance)
+                if (IntersectTriangle(origin, direction, vertices[triangles[i]], vertices[triangles[i + 1]], vertices[triangles[i + 2]], out t)
+                    && t < distance)
                 {
                     distance = t;
-                    worldPoint = worldRay.origin + worldRay.direction * t;
-                    Vector3 a = worldVertices[data.Triangles[i]];
-                    worldNormal = Vector3.Cross(worldVertices[data.Triangles[i + 1]] - a, worldVertices[data.Triangles[i + 2]] - a).normalized;
-                    if (Vector3.Dot(worldNormal, worldRay.direction) > 0f)
-                    {
-                        worldNormal = -worldNormal;
-                    }
-                    hit = true;
+                    best = i;
                 }
             }
+            if (best < 0)
+            {
+                return false;
+            }
 
-            return hit;
+            worldPoint = worldRay.origin + worldRay.direction * distance;
+
+            // A normal goes to world space with the transpose of the inverse matrix, so it stays at right angles to the
+            // surface under scaling.
+            Vector3 a = vertices[triangles[best]];
+            Vector3 localNormal = Vector3.Cross(vertices[triangles[best + 1]] - a, vertices[triangles[best + 2]] - a);
+            worldNormal = worldToLocal.transpose.MultiplyVector(localNormal).normalized;
+            if (Vector3.Dot(worldNormal, worldRay.direction) > 0f)
+            {
+                worldNormal = -worldNormal;
+            }
+            return true;
         }
 
         private static MeshData GetData(Mesh mesh)
@@ -135,7 +138,9 @@ namespace VesselPainter.Paint
             Vector3 edge2 = v2 - v0;
             Vector3 p = Vector3.Cross(direction, edge2);
             float determinant = Vector3.Dot(edge1, p);
-            if (Mathf.Abs(determinant) < 1e-8f)
+            // Parallel to the triangle (or a degenerate one). Relative to the sizes involved, because the mesh's own units
+            // and the moved ray's length depend on the part's scale.
+            if (determinant * determinant <= 1e-12f * edge1.sqrMagnitude * p.sqrMagnitude)
             {
                 return false;
             }
