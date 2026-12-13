@@ -1852,15 +1852,18 @@ namespace VesselPainter.Paint
             }
 
             Vector3 view = Vector3.zero;
-            if (SurfaceProjection && EditorCamera.Instance != null && EditorCamera.Instance.cam != null)
+            Vector3? eye = null;
+            if (EditorCamera.Instance != null && EditorCamera.Instance.cam != null)
             {
-                // The view direction on this side: mirror copies see the craft through the mirrored camera.
-                view = back.inverse.MultiplyVector(EditorCamera.Instance.cam.transform.forward);
+                // The camera on this side: mirror copies see the craft through the mirrored camera.
+                Transform camera = EditorCamera.Instance.cam.transform;
+                view = back.inverse.MultiplyVector(camera.forward);
+                eye = back.inverse.MultiplyPoint3x4(camera.position);
             }
 
             RememberBeforePaint(overlay);
             overlay.PaintPath(worldPoints, PaintChannel, radius, paintStrength, stroke, hardness, selection, back, Shape, rights, ups,
-                SurfaceProjection ? normals : null, view);
+                normals, view, SurfaceProjection, eye);
             if (stroke)
             {
                 strokeOverlays.Add(overlay);

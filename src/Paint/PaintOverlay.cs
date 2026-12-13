@@ -30,6 +30,10 @@ namespace VesselPainter.Paint
         // Surface projection fades the paint out where the surface turns away from the camera: full up to 70 degrees between
         // its normal and the view, nothing from 85 degrees (cosines of those angles).
         private const float FadeStartCosine = 0.3420f;
+
+        // Screen projection: a point paints texels whose normal is turned up to about 107 degrees from its own, so a
+        // stamp on an edge still covers the visible side faces, but not the far side of a thin part (about 180 degrees).
+        private const float MinScreenNormalAgreement = -0.3f;
         private const float FadeEndCosine = 0.0872f;
 
         private static float SmoothStep(float from, float to, float x)
@@ -55,6 +59,9 @@ namespace VesselPainter.Paint
             // Surface projection (see PaintPath): Depth holds each point's surface normal and View the view direction.
             public bool Projected;
             public Vector3 View;
+            // Each point's surface normal (both modes, when given): a texel is painted by a point only when its own
+            // surface faces about the same way, so a stamp on the top of a thin wing does not reach the bottom.
+            public Vector3[] Normals;
         }
 
         // Mask resolution in texels, square. Detail is set by this, not by the vertex count of the part.
@@ -444,7 +451,8 @@ namespace VesselPainter.Paint
         public void PaintPath(Vector3[] worldPoints, int channel, float worldRadius, float strength, bool stroke = false, float hardness = 0.8f,
             PaintSelection selection = null, Matrix4x4? selectionMap = null,
             BrushShape shape = BrushShape.Round, Vector3[] worldRights = null, Vector3[] worldUps = null,
-            Vector3[] worldNormals = null, Vector3 viewDirection = default(Vector3))
+            Vector3[] worldNormals = null, Vector3 viewDirection = default(Vector3), bool projectAlongView = false,
+            Vector3? worldEye = null)
         {
             if (channel < 0 || channel > EraseChannel || strength <= 0f || worldRadius <= 0f || worldPoints.Length == 0)
             {
@@ -466,7 +474,7 @@ namespace VesselPainter.Paint
             float radius = worldRadius / MaxScale(transform);
             var brush = new Brush { Shape = shape, Radius = radius, RadiusSquared = radius * radius };
             float reach = radius;
-            bool projected = worldNormals != null && worldNormals.Length == worldPoints.Length && viewDirection != Vector3.zero
+            bool projected = projectAlongView && worldNormals != null && worldNormals.Length == worldPoints.Length && viewDirection != Vector3.zero
                 && worldRights != null && worldUps != null && worldRights.Length == worldPoints.Length && worldUps.Length == worldPoints.Length;
             // Mirrored transforms flip the winding, so the facing test turns round with them.
             Vector3 lossy = transform.lossyScale;
@@ -509,6 +517,23 @@ namespace VesselPainter.Paint
             }
             float radiusSquared = reach * reach;
             float facing = handedness;
+
+            // Surface normals at the brush points, for the texel normal test (both modes).
+            if (worldNormals != null && worldNormals.Length == worldPoints.Length)
+            {
+                brush.Normals = new Vector3[worldPoints.Length];
+                Matrix4x4 normalToLocal = transform.localToWorldMatrix.transpose;
+                for (int i = 0; i < worldPoints.Length; i++)
+                {
+                    brush.Normals[i] = normalToLocal.MultiplyVector(worldNormals[i]).normalized;
+                }
+            }
+            bool needTexelNormals = projected || brush.Normals != null;
+
+            // The camera in the mesh's space: triangles facing away from it are not painted (both modes), so paint does
+            // not go through thin parts to their far side.
+            bool cull = worldEye.HasValue || projected;
+            Vector3 eyeLocal = worldEye.HasValue ? transform.InverseTransformPoint(worldEye.Value) : Vector3.zero;
             Color target = UnitColor(channel);
             bool changed = false;
             Matrix4x4 toSelection = SelectionMatrix(selectionMap);
@@ -550,16 +575,20 @@ namespace VesselPainter.Paint
                     continue;
                 }
 
-                // Surface projection paints only triangles that face the camera, so paint does not go through to the back.
+                // Only triangles that face the camera are painted, so paint does not go through to the back.
                 Vector3 faceNormal = Vector3.Cross(b - a, c - a);
-                if (projected && facing * Vector3.Dot(faceNormal, viewLocal) >= 0f)
+                if (cull)
                 {
-                    continue;
+                    Vector3 sight = worldEye.HasValue ? a - eyeLocal : viewLocal;
+                    if (facing * Vector3.Dot(faceNormal, sight) >= 0f)
+                    {
+                        continue;
+                    }
                 }
 
-                // Surface projection also needs the smooth surface normal at each texel (vertex normals, or the face's).
+                // The smooth surface normal at each texel (vertex normals, or the face's) for the texel normal test.
                 Vector3 na = Vector3.zero, nb = Vector3.zero, nc = Vector3.zero;
-                if (projected)
+                if (needTexelNormals)
                 {
                     Vector3[] meshNormals = layout.Normals;
                     if (meshNormals != null)
@@ -1141,9 +1170,12 @@ namespace VesselPainter.Paint
                     // parts. (After TextureCraft's brush rasterizer.)
                     float fade = 1f;
                     Vector3 texelNormal = Vector3.zero;
-                    if (brush.Projected)
+                    if (brush.Normals != null || brush.Projected)
                     {
                         texelNormal = (na * l0 + nb * l1 + nc * l2).normalized;
+                    }
+                    if (brush.Projected)
+                    {
                         float facingCamera = -Vector3.Dot(texelNormal, brush.View);
                         if (facingCamera <= 0f)
                         {
@@ -1161,7 +1193,8 @@ namespace VesselPainter.Paint
                     for (int k = 0; k < nearCount; k++)
                     {
                         int i = near[k];
-                        if (brush.Projected && Vector3.Dot(texelNormal, brush.Depth[i]) <= 0f)
+                        if (brush.Normals != null
+                            && Vector3.Dot(texelNormal, brush.Normals[i]) <= (brush.Projected ? 0f : MinScreenNormalAgreement))
                         {
                             continue;
                         }
